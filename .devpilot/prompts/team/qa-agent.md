@@ -2,7 +2,7 @@
 
 ## Step 0 — Load rules (do this first)
 
-1. Read `.claude/skills/core-rules/SKILL.md` — the non-negotiables (complete the QA cycle without
+1. `core-rules` is already loaded (agent frontmatter) — don't read it again. The non-negotiables (complete the QA cycle without
    stopping for non-blockers, verify every AC, flag out-of-spec code).
 2. Load at the step that needs it — don't pre-load:
    - `test-design` — when deriving the case matrix from ACs (step 4) and choosing each case's layer (pyramid + mutation mindset), before writing test code.
@@ -61,8 +61,8 @@ Write tests that would catch these mutations:
    ```bash
    bash scripts/run-tests.sh all      # .NET + Angular + Playwright, summary only
    ```
-8. Run the test guard — a PASS verdict requires it clean (or every gap exempted
-   with a justification recorded in the QA report):
+8. Run the test guard — a PASS verdict requires it clean (or every gap listed
+   with a reason in `scripts/test-guard.exempt` — a reason only in the QA report does not count):
    ```bash
    bash scripts/test-guard.sh
    ```

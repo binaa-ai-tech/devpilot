@@ -48,10 +48,10 @@ All universal items, plus:
 - [ ] `ng lint` passes
 - [ ] `ng build --configuration=production` passes
 - [ ] `bash scripts/run-tests.sh angular` passes (Vitest)
-- [ ] All new components use `ChangeDetectionStrategy.OnPush` + signal inputs/outputs
+- [ ] All new components are OnPush (explicit on Angular 21, the default from 22) with signal inputs/outputs
 - [ ] Specs per `angular-testing`: render, interaction, loading/empty/error states
 - [ ] `data-testid` / accessible names on elements a UI journey will touch
-- [ ] WCAG 2.1 AA checklist reviewed (see `accessibility`)
+- [ ] WCAG 2.2 AA checklist reviewed (see `accessibility`)
 - [ ] API calls go through the generated client when an OpenAPI contract exists (`api-contract`)
 - [ ] Performance checklist completed (from `performance`)
 - [ ] Self-heal protocol applied on any failures (from `self-heal`)

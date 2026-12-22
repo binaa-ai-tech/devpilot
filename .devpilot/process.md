@@ -48,7 +48,7 @@ No tracker configured? The run asks once — connect one or continue locally —
 
 - **Spec-first** — every change traces to a verifiable AC (`core-rules`, `definition-of-ready`).
 - **Defect standard** — a bug is a single typed `Bug` issue (no Epic→Story), routed by
-  severity: **P0/P1 → `/dp-hotfix`** (branch from `main`, postmortem); **P2 → active sprint**;
+  severity: **P0/P1 → `/dp-hotfix`** (branch from the deployed tag, postmortem); **P2 → active sprint**;
   **P3 → next sprint, batched**. The P0/P1 redirect is **hard-enforced** by
   `scripts/tracker.sh hotfix-gate` — `/dp-deliver` and `/dp-plan` refuse to plan/build one. Bug
   DoD is *reproduce-before-fix*: a regression test must fail on the unfixed code, then pass
@@ -60,7 +60,7 @@ No tracker configured? The run asks once — connect one or continue locally —
 - **Performance** — `performance` on code and running-system budgets, `efcore-sqlserver`
   on schema and queries.
 - **Audit trail** — `docs/tasks/<KEY>.md` carries the blow-by-blow; the ticket
-  gets exactly start + DONE (`core-rules` #11).
+  gets planned, start and merged comments, plus BLOCKED when it happens (`core-rules` #11).
 - **Token discipline** — read indexes first; load heavy skills only at the
   step that needs them (`.claude/skills/README.md`).
 

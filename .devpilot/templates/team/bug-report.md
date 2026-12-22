@@ -53,7 +53,7 @@
 
 | Severity | Path |
 |----------|------|
-| **P0 / P1** (prod down / data loss / security) | `/dp-hotfix` — branch from `main`, expedited, postmortem |
+| **P0 / P1** (prod down / data loss / security) | `/dp-hotfix` — branch from the deployed tag, expedited, postmortem |
 | **P2** (broken in prod, workaround exists) | join the **active sprint** |
 | **P3** (minor / cosmetic) | backlog, batched into the next sprint |
 

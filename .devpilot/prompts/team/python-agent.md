@@ -2,7 +2,7 @@
 
 ## Step 0 — Load rules (do this first)
 
-1. Read `.claude/skills/core-rules/SKILL.md` — the non-negotiables (autonomy, spec-first,
+1. `core-rules` is already loaded (agent frontmatter) — don't read it again. The non-negotiables (autonomy, spec-first,
    typing, scope, verification). Do **not** re-read anything it already covers.
 2. Read only your stack snippet: `.devpilot/rules/python.md`.
 3. Load a heavier skill **only at the step that needs it** (per core-rules rule #10) — don't pre-load:

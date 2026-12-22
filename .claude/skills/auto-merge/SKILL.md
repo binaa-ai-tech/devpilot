@@ -21,7 +21,7 @@ below. Waiting on human action when every gate is green is a defect, not caution
 1. **Build + lint + typecheck** for every touched stack.
 2. **Full test suite + test guard** — the suite is green AND
    `STRICT=1 bash scripts/test-guard.sh` passes (`test-guard`): every changed
-   source file has a covering test or a justified exemption in the PR body.
+   source file has a covering test or an entry with a reason in `scripts/test-guard.exempt`.
    A green suite with no test for the new behavior fails this gate.
 3. **Dependency audit** — `STRICT=1 bash scripts/audit.sh`: exit 1 = high/critical CVEs, exit 2 = a scan
    could not run (not verified, so not a pass).

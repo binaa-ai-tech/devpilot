@@ -25,7 +25,7 @@ All are `user-invocable: false` — the `/` menu shows only the `/dp-*` commands
 |-------|---------|
 | `angular-dev` | Standalone + signals + zoneless-safe components, HTTP services/interceptors, lazy routes, typed forms, i18n. |
 | `angular-testing` | Vitest + TestBed specs, `HttpTestingController`, harnesses, stubbed signal services. |
-| `accessibility` | WCAG 2.1 AA gate for UI (keyboard, labels, contrast, live regions). |
+| `accessibility` | WCAG 2.2 AA gate for UI (keyboard, focus, labels, contrast, target size, live regions). |
 
 ## .NET (Backend Developer)
 | Skill | Purpose |

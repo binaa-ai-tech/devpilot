@@ -6,7 +6,8 @@ user-invocable: false
 ---
 # Core Rules — the essentials every agent follows
 
-> Read this once at spawn. It replaces re-reading several long skill files.
+> Every `team-*` agent has this preloaded (frontmatter `skills:`) — never read it again. A main session
+> running a `/dp-*` command reads it once.
 > Stack-specific rules live in `.devpilot/rules/<stack>.md` — read only yours.
 
 1. **No pauses.** Make reasonable assumptions; document them. Never ask
@@ -41,10 +42,9 @@ user-invocable: false
       ACs, scope), **start** (branch, sprint) and **merged** (version, PR link — posted
       by `close-delivery.sh`). Status transitions track real phases
       (`To Do → In Progress → Done`); the Epic and sprint close when their work is Done.
-    - **Do not post routine progress comments** (plan-complete, impl-complete,
-      QA-passed, merged) — they restate the PR and the DONE block and bury the
-      summary. **Exception:** a **QA BLOCKED** (or hard-failure) state _is_ worth
-      a comment, because it's an exception, not narration.
+    - **No other progress comments** (plan-complete, impl-complete, QA-passed) — they
+      restate the PR and bury the summary. **Exception:** a **BLOCKED** state (spec, QA or
+      hard failure) _is_ worth a comment: it's an exception, not narration.
     - Technical detail belongs in the **PR description**; the ticket links to it.
 
 ## Pruning — rules that are never pruned stop being read

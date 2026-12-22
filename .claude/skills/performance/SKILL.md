@@ -13,7 +13,7 @@ on `/dp-test perf`). Database depth lives in `efcore-sqlserver`.
 ## Part 1 — Code checklist
 
 ### Angular
-- [ ] `OnPush` everywhere; `@for` tracks a stable id (never `$index` on mutable lists).
+- [ ] `OnPush` everywhere (set it on Angular 21; the default from 22); `@for` tracks a stable id (never `$index` on mutable lists).
 - [ ] No method calls in templates that run every cycle — `computed()` or a pure pipe.
 - [ ] Feature routes lazy; `@defer` for heavy below-the-fold blocks; no large new dependency
       without justification (check the bundle budget in `angular.json`).

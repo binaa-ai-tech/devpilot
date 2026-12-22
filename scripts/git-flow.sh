@@ -14,7 +14,8 @@
 #   release-finish <version> [--direct]      PR → main, tag, PR → develop, clean up
 #                  (re-runnable: each step is skipped once done; --direct = old
 #                   local merge + push, only for repos without branch protection)
-#   hotfix-start   <ticket> <description>   Start a hotfix branch
+#   hotfix-start   <ticket> <description> [tag]   Branch from the deployed tag (default: the
+#                                            newest v* tag on main; pass one after a rollback)
 #   hotfix-finish  <version> [--direct]      same, for the current hotfix/* branch
 # =============================================================================
 set -euo pipefail
@@ -239,13 +240,16 @@ release_finish() {
 }
 
 # =============================================================================
-# hotfix-start <ticket> <description>
+# hotfix-start <ticket> <description> [tag]
+# From the tag, not from main: main can hold work that is not in production yet, and a hotfix
+# must ship the code that is live plus the fix — nothing else.
 # =============================================================================
 hotfix_start() {
   local ticket="${1:-}"
   local desc="${2:-}"
-  [[ -z "$ticket" ]] && error "Usage: hotfix-start <ticket-number> <description>"
-  [[ -z "$desc"   ]] && error "Usage: hotfix-start <ticket-number> <description>"
+  local from="${3:-}"
+  [[ -z "$ticket" ]] && error "Usage: hotfix-start <ticket-number> <description> [tag]"
+  [[ -z "$desc"   ]] && error "Usage: hotfix-start <ticket-number> <description> [tag]"
 
   local branch
   if [[ "$ticket" =~ ^[A-Za-z][A-Za-z0-9_]*-[0-9]+$ ]]; then
@@ -256,12 +260,19 @@ hotfix_start() {
   require_clean_tree
 
   section "Starting hotfix: $branch"
-  info "Switching to main and pulling latest..."
-  git checkout main
-  git pull origin main
+  git fetch -q --tags origin main || error "Could not fetch main and the tags from origin."
+  if [ -n "$from" ]; then
+    git rev-parse -q --verify "refs/tags/$from" >/dev/null || error "Tag $from does not exist (git tag -l 'v*')."
+  else
+    from=$(git describe --tags --abbrev=0 --match 'v[0-9]*' origin/main 2>/dev/null || true)
+    if [ -z "$from" ]; then
+      warn "No v* tag on main yet — branching from main. Check that main is what runs in production."
+      from="origin/main"
+    fi
+  fi
 
-  info "Creating branch: $branch"
-  git checkout -b "$branch"
+  info "Creating branch: $branch (from $from)"
+  git checkout -q --no-track -b "$branch" "$from"
   info "Hotfix branch ready — apply the minimal fix, then:"
   info "  bash scripts/git-flow.sh hotfix-finish <version>"
 }
@@ -329,7 +340,7 @@ case "$command" in
     echo "  feature-finish                           Push branch + print PR link"
     echo "  release-start  [version]                 Create release/{version} (default: develop's version)"
     echo "  release-finish <version> [--direct]      PRs into main + develop, tag, delete branch"
-    echo "  hotfix-start   <ticket> <description>   Create hotfix/${TICKET_PREFIX}-{ticket}-{description}"
+    echo "  hotfix-start   <ticket> <description> [tag]   Create hotfix/${TICKET_PREFIX}-{ticket}-{description} from the deployed tag"
     echo "  hotfix-finish  <version> [--direct]      PRs into main + develop, tag, delete branch"
     echo ""
     echo "Examples:"

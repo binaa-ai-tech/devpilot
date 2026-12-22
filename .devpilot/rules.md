@@ -26,10 +26,10 @@
 - **Root cause documented** in the PR — the cause, not just the symptom.
 
 ## Hotfixes (production emergencies)
-- Branch from the deployed tag, not `main`.
+- Branch from the deployed tag, not `main` (`git-flow.sh hotfix-start` does it).
 - Minimum diff. No refactoring, no unrelated improvements.
-- Test on UAT before prod even under pressure.
-- Post-incident: cherry-pick or merge back into `main`.
+- Check the fix on UAT before prod even under pressure: repeat the failing steps once, minutes not days.
+- After production is green: merge into `main`, tag, and merge back into `develop` (`hotfix-finish`).
 
 ## AI prompt rules (when briefing a coding tool)
 1. Reference `.claude/skills/core-rules/SKILL.md` + the relevant stack snippet.

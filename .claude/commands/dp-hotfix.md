@@ -4,24 +4,26 @@ Task + version: **$ARGUMENTS**
 *(e.g. `/dp-hotfix MSK-99 fix-otp-expiry 1.0.1` — key, slug, version. No key → one is created;
 no version → the next PATCH above production: `bash scripts/version.sh next patch --ref origin/main`)*
 
-Expedited flow for production-critical bugs. Branches from `main`, ships SIT → PRD through the
-CD pipeline behind the production approval. Skips the backlog/sprint machinery — this is an emergency path.
+Expedited flow for production-critical bugs. Branches from the **deployed tag**, ships SIT → quick
+UAT check → PRD through the CD pipeline, behind its approvals. Skips the backlog/sprint machinery — this is an emergency path.
 
 ## Flow
 1. **Tracker item** — reuse the key, or create it:
    `KEY=$(bash scripts/tracker.sh new Bug "<summary>" "<impact + repro>" "" "hotfix,sev-p0")`,
    then `bash scripts/tracker.sh status "$KEY" "In Progress"`.
-2. **Branch from `main`:**
+2. **Branch from the deployed tag** — `main` can hold work that is not live yet:
    ```bash
-   bash scripts/git-flow.sh hotfix-start "$KEY" <slug>
+   bash scripts/git-flow.sh hotfix-start "$KEY" <slug>      # newest v* tag on main; after a rollback add the tag that is live
+   TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || echo main)
    ```
 3. **Implement** the minimal fix with the `team-dotnet` / `team-python` / `team-frontend` agent for the affected layer. Minimum diff —
    no refactoring under pressure. Follow the debugging method in `.claude/skills/self-heal/SKILL.md` (Part 0) first.
 4. **Review:** confirm the diff is minimal, then one independent pass — `.devpilot/prompts/team/lead-review.md`
-   with `--base main` and the bug as spec. An emergency is when a second pair of eyes pays most; it takes minutes.
+   with `--base "$TAG"` and the bug as spec. An emergency is when a second pair of eyes pays most; it takes minutes.
 5. **Ship through the pipeline** — push the branch; `devpilot-cd` builds it once → **SIT** (smoke)
-   → waits for the **PRD approval** (hotfixes skip UAT). Tell the user to approve PRD once SIT is
-   green (`/dp-release` → *Reading the pipeline*). Red → fix on the branch, never bypass.
+   → **UAT approval** → **PRD approval** (`/dp-release` → *Reading the pipeline*). Tell the user to approve
+   UAT once SIT is green, repeat the failing steps **once** on UAT, then approve PRD. Only the fix is
+   checked there — no full sign-off round. Red → fix on the branch, never bypass.
    ```bash
    VERSION=${VERSION:-$(bash scripts/version.sh next patch --ref origin/main)}
    bash scripts/version.sh bump "$VERSION" >/dev/null && bash scripts/version.sh files | xargs git add
@@ -39,7 +41,7 @@ CD pipeline behind the production approval. Skips the backlog/sprint machinery �
    internal-only blips.
 
 ## Rules
-- Hotfix ALWAYS branches from `main`, never `develop`.
+- A hotfix ALWAYS branches from the deployed tag — never `develop`, and never a `main` that is ahead of it.
 - `develop` receives the fix through the back-merge PR `hotfix-finish` opens — never a direct push.
 
 **Report:** item link (`bash scripts/tracker.sh url "$KEY"`), tag, production URL to verify, postmortem path.

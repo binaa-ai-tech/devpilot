@@ -20,10 +20,14 @@ every changed source file has a covering test, run by `scripts/test-guard.sh`.
 - **QA** — confirm the guard is clean before issuing a PASS verdict.
 
 ## What counts as covered
-A changed source file is covered when a test file references it by name
-(`foo.ts → foo.spec.ts`, `Foo.cs → FooTests.cs`, `foo.py → test_foo.py`,
-`foo.go → foo_test.go`, `Foo.java → FooTest.java`). The guard checks existence
-and reference, not quality — pairing it with the mutation mindset
+A changed source file is covered when a test file **in the same language** that contains at
+least one real test case either:
+- is named after it exactly (`foo.ts → foo.spec.ts`, `Foo.cs → FooTests.cs`, `foo.py → test_foo.py`,
+  `foo.go → foo_test.go`, `Foo.java → FooTest.java`) — `reorder-list.spec.ts` does not cover `order.ts`; or
+- really uses it: imports the module (TS / Python) or names the type (`new Foo(`, `Foo<…>` in C# / Java).
+  A mention in a comment does not count.
+
+New files count before they are staged. The guard checks existence and use, not quality — pairing it with the mutation mindset
 (`test-design`) is what makes the coverage real.
 
 ## Exemptions — explicit, never silent

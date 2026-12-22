@@ -260,12 +260,16 @@ assert_contains "$CD" "upload-artifact" "GitHub CD builds once and uploads the a
 assert_contains "$CD" "bash scripts/deploy.sh prd out" "GitHub CD promotes the same artifact to prd"
 assert_contains "$CD" "name: prd" "prd runs in the approval-gated environment"
 assert_contains "$CD" "needs.uat.result == 'success'" "prd only after UAT on release branches"
+assert_contains "$(grep -A3 '^  uat:' <<< "$CD")" "refs/heads/hotfix/" "a hotfix goes through UAT (GitHub)"
+assert_eq "$(grep -A3 '^  prd:' <<< "$CD" | grep -c "needs.sit.result")" "0" "…and never reaches prd on SIT alone (GitHub)"
 assert_contains "$CD" "bash scripts/db-package.sh out/db" "CD ships the database package (migrations + rollback)"
 assert_contains "$CD" "workflow_dispatch" "manual run on a tag = redeploy / rollback"
 ( cd "$D" && git remote add origin https://dev.azure.com/a/P/_git/r && bash scripts/generate-ci.sh >/dev/null 2>&1 )
 AZCD="$(cat "$D/azure-pipelines-cd.yml" 2>/dev/null)"
 assert_contains "$AZCD" "stage: PRD" "Azure CD has a PRD stage"
 assert_contains "$AZCD" "environment: prd" "Azure PRD uses the approval-gated environment"
+assert_contains "$(grep -A3 'stage: UAT' <<< "$AZCD")" "refs/heads/hotfix/" "a hotfix goes through UAT (Azure)"
+assert_eq "$(grep -A3 'stage: PRD' <<< "$AZCD" | grep -c "dependencies.SIT.result")" "0" "…and never reaches prd on SIT alone (Azure)"
 assert_contains "$AZCD" "download: current" "Azure stages deploy the one published artifact"
 if python3 -c "import yaml" 2>/dev/null; then
   for F in .github/workflows/devpilot-ci.yml .github/workflows/devpilot-cd.yml azure-pipelines.yml azure-pipelines-cd.yml; do
@@ -367,6 +371,16 @@ RC=$(cd "$W/app" && PATH="$FG:$PATH" bash scripts/git-flow.sh hotfix-finish 1.5.
 assert_code "$RC" "0" "hotfix-finish goes through PRs too"
 assert_eq "$(git -C "$W/origin.git" rev-parse "v1.5.1^{commit}")" "$(git -C "$W/origin.git" rev-parse main)" "hotfix tagged on main"
 assert_contains "$(git -C "$W/origin.git" log -1 --format=%s develop)" "hotfix/msk-9-login-fix" "hotfix merged back into develop"
+# A hotfix ships what is live plus the fix: it starts at the deployed tag even when main is ahead of it.
+( cd "$W/app" && git checkout -q main && git pull -q origin main && echo unreleased > notlive.txt && git add -A \
+  && git commit -qm "feat: merged, not deployed" && git push -q origin main ) >/dev/null 2>&1
+( cd "$W/app" && bash scripts/git-flow.sh hotfix-start MSK-10 second >/dev/null 2>&1 )
+assert_eq "$(git -C "$W/app" rev-parse HEAD)" "$(git -C "$W/app" rev-parse 'v1.5.1^{commit}')" "hotfix-start branches from the newest tag on main, not from main"
+[ ! -e "$W/app/notlive.txt" ] && ok "…so work that is not in production stays out of the hotfix" || no "…so work that is not in production stays out of the hotfix"
+( cd "$W/app" && bash scripts/git-flow.sh hotfix-start MSK-11 rolled-back v1.5.0 >/dev/null 2>&1 )
+assert_eq "$(git -C "$W/app" rev-parse HEAD)" "$(git -C "$W/app" rev-parse 'v1.5.0^{commit}')" "hotfix-start takes the live tag after a rollback"
+( cd "$W/app" && bash scripts/git-flow.sh hotfix-start MSK-12 typo v9.9.9 >/dev/null 2>&1 ); assert_code "$?" "1" "hotfix-start refuses a tag that does not exist"
+assert_contains "$(git -C "$W/app" branch --show-current)" "msk-11" "…and stays on the current branch"
 unset FAKE_GH_DIR; rm -rf "$W" "$FG"
 
 echo "== deploy templates (fake az / sqlcmd / kubectl / docker / ssh) =="
@@ -1073,6 +1087,19 @@ EOF2
 assert_eq "${BROKEN:-none}" "none" "egm: every relative link in the vendored files resolves"
 for d in "$EGM"/skills/*/; do n=$(basename "$d"); case "$n" in egm-review-loop) continue ;; esac
   assert_contains "$(cat "$REPO/.claude/commands/dp-spec.md")" "\`$n\`" "/dp-spec offers $n"; done
+
+echo "== guidance: current standards, one answer per question =="
+GUIDE=$(find "$REPO/.claude" "$REPO/.devpilot" "$REPO/docs/setup-guide.md" "$REPO/README.md" "$REPO/CLAUDE.md" -name '*.md' -not -path '*/egm/*' -not -name 'egm-*')
+found() { local f; while IFS= read -r f; do grep -HnE "$1" "$f"; done <<< "$GUIDE" | sed "s#$REPO/##" | cut -d: -f1,2 | tr '\n' ' '; }
+assert_eq "$(found 'WCAG 2\.[01]')" "" "WCAG 2.2 AA is the only accessibility target named"
+assert_eq "$(found 'RFC 7807[^;]*$')" "" "ProblemDetails is RFC 9457"
+assert_eq "$(found '[Bb]ranch(es)? from `?main|hotfixes skip UAT|SIT → PRD')" "" "hotfix: every file says deployed tag + UAT check"
+assert_eq "$(found '< ?4h|4–8h')" "" "sizing: relative everywhere, never hours"
+assert_eq "$(found 'Read `.claude/skills/core-rules/SKILL.md` — ')" "" "core-rules is preloaded, no prompt loads it twice"
+for C in 2.4.11 2.5.7 2.5.8 3.2.6 3.3.7 3.3.8; do assert_contains "$(cat "$REPO/.claude/skills/accessibility/SKILL.md")" "$C" "accessibility covers WCAG 2.2 criterion $C"; done
+assert_contains "$(cat "$REPO/.claude/skills/ui-e2e-playwright/SKILL.md")" "wcag22aa" "the axe example turns the WCAG 2.2 rule on (off by default in axe)"
+assert_contains "$(cat "$REPO/.claude/skills/dotnet-testing/SKILL.md")" "Microsoft.Testing.Platform" "dotnet-testing covers both test runners"
+assert_contains "$(cat "$REPO/.claude/skills/stack-upgrade/SKILL.md")" ">=6.0 <6.1" "stack-upgrade pins TypeScript for Angular 22"
 
 echo "== Claude-only + role-based commands (v5) =="
 CMDS_EXPECTED="dp-build dp-deliver dp-hotfix dp-plan dp-pr dp-release dp-setup dp-spec dp-sprint dp-status dp-test"
