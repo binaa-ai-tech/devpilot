@@ -11,7 +11,7 @@ The end-to-end SDLC contract (phases, gates, roles) lives in `.devpilot/process.
 |------|---------|------|
 | Whole team | `/dp-deliver <requirement\|KEY> [--to sit]` | **End to end** — plan → sprint → build → QA → review → version bump → PR → merge into `develop` → items, Epic & sprint closed (→ SIT). Asks only if no tracker is connected (connect or skip) or on a gray-zone dedup. `/dp-deliver resume` continues after an interruption. |
 | Product Owner / BA | `/dp-plan <requirement\|KEY>` | Dedup against the tracker + the top matches' child tasks, write Epic→Story with testable ACs. No code. |
-| Architect / BA | `/dp-spec <KEY\|slug\|brainstorm\|draft\|review\|resolve\|bootstrap\|drift-report>` | **Elephant-Goldfish** spec design + review: zero-context `egm-*` reviewers must understand and approve the spec before code (PASS / BLOCKED). No code. |
+| Architect / BA | `/dp-spec <KEY\|slug\|brainstorm\|draft\|review\|resolve\|lite\|bootstrap\|drift-report>` | **Elephant-Goldfish** spec design + review: zero-context `egm-*` reviewers must understand and approve the spec before code (PASS / BLOCKED). No code. |
 | Scrum Master | `/dp-sprint` | Group READY Stories into sprints, recommend run order. |
 | Developers | `/dp-build [sprint]` | Angular + .NET / Python agents build a sprint on one branch → one PR → `develop`. |
 | QA | `/dp-test [ui\|perf] [story\|PR\|diff]` | Cases from ACs → unit / integration / Playwright UI tests → run. |
@@ -52,7 +52,7 @@ DevPilot vendors Google's Elephant-Goldfish Model in `.devpilot/egm` (Apache-2.0
 `.devpilot/egm/DEVPILOT.md`). The main session is the **Elephant** that writes the spec; the
 `egm-*` agents are the **Goldfish** — no history, no `CLAUDE.md` — and must understand the spec
 from the page alone. Rules: `.claude/skills/spec-review/SKILL.md`; switch: `spec_review` in
-`project.config.md`; refresh: `bash scripts/sync-egm.sh`.
+`project.config.md`; version: `bash scripts/sync-egm.sh --latest`.
 
 EGM artifact directory: docs/specs
 

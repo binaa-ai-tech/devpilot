@@ -1034,7 +1034,7 @@ for p in $(grep -hoE '\.devpilot/egm/[A-Za-z0-9_./-]+\.md' "$REPO"/.claude/agent
   [ -f "$REPO/$p" ] && ok "egm path resolves: $p" || no "egm path resolves: $p"
 done
 for S in "$EGM"/skills/*/SKILL.md; do
-  assert_contains "$(sed -n '1,14p' "$S")" ".devpilot/egm/DEVPILOT.md" "$(basename "$(dirname "$S")"): points at DevPilot's integration notes"
+  assert_contains "$(sed -n '1,40p' "$S")" ".devpilot/egm/DEVPILOT.md" "$(basename "$(dirname "$S")"): points at DevPilot's integration notes"
 done
 assert_contains "$(cat "$REPO/.claude/commands/dp-plan.md")" "spec-review" "dp-plan runs the Goldfish review"
 assert_contains "$(cat "$REPO/.claude/commands/dp-deliver.md")" "BLOCKED" "dp-deliver stops on a BLOCKED spec"
@@ -1042,20 +1042,37 @@ assert_contains "$(cat "$REPO/project.config.md")" "spec_review: auto" "config s
 assert_contains "$(sed -n '/^merge_policy: \$MERGE_POLICY/,/^## Versioning/p' "$REPO/install.sh")" "spec_review: auto" "installer writes spec_review"
 assert_contains "$(cat "$REPO/CLAUDE.md")" "EGM artifact directory: docs/specs" "EGM artifacts default to docs/specs"
 # sync-egm.sh is idempotent against a local EGM checkout shaped like upstream
-D=$(sandbox); U=$(mktemp -d); mkdir -p "$U/distributions/claude/.claude-plugin/agents" "$U/distributions/claude/skills/egm-review" \
-  "$U/distributions/claude/agents" "$U/distributions/claude/resources" "$U/distributions/claude/docs"
-( cd "$U/distributions/claude" && echo "Apache License" > LICENSE && echo readme > README.md && echo '{ "version": "9.9.9" }' > .claude-plugin/plugin.json \
+# — both layouts: the repo root (0.2.0+) and distributions/claude (0.1.x)
+for LAYOUT in . distributions/claude; do
+D=$(sandbox); U=$(mktemp -d); mkdir -p "$U/$LAYOUT/.claude-plugin/agents" "$U/$LAYOUT/skills/egm-review" \
+  "$U/$LAYOUT/agents" "$U/$LAYOUT/resources" "$U/$LAYOUT/docs"
+( cd "$U/$LAYOUT" && echo "Apache License" > LICENSE && echo readme > README.md && echo '{ "version": "9.9.9" }' > .claude-plugin/plugin.json \
   && printf -- '---\nname: egm-design\ntools: [Read]\nomitClaudeMd: true\n---\nRead `${CLAUDE_PLUGIN_ROOT}/agents/design_critic.md`.\n' > .claude-plugin/agents/design_critic.md \
   && echo persona > agents/design_critic.md && echo std > resources/s.md && echo doc > docs/claude.md \
   && printf -- '---\nname: egm-review\n---\nRun `/egm:egm-resolve` with egm:egm-design; read ${CLAUDE_PLUGIN_ROOT}/agents/x.md\n' > skills/egm-review/SKILL.md )
 mkdir -p "$D/.devpilot/egm" "$D/.claude/agents" && echo mine > "$D/.devpilot/egm/DEVPILOT.md"
-( cd "$D" && git init -q && bash scripts/sync-egm.sh --from "$U" >/dev/null 2>&1 && bash scripts/sync-egm.sh --from "$U" >/dev/null 2>&1 ); assert_code "$?" "0" "sync-egm.sh runs twice from a local checkout"
-assert_contains "$(cat "$D/.claude/agents/egm-design.md")" ".devpilot/egm/agents/design_critic.md" "sync rewrites adapter paths"
-assert_contains "$(cat "$D/.devpilot/egm/skills/egm-review/SKILL.md")" "/dp-spec resolve" "sync maps /egm: commands to /dp-spec"
-assert_contains "$(cat "$D/.devpilot/egm/skills/egm-review/SKILL.md")" "with egm-design;" "sync drops the plugin namespace from agent names"
-assert_eq "$(cat "$D/.devpilot/egm/DEVPILOT.md")" "mine" "sync never overwrites DevPilot's DEVPILOT.md"
-assert_eq "$(grep -c 'DEVPILOT.md' "$D/.devpilot/egm/skills/egm-review/SKILL.md")" "1" "sync adds the DevPilot note once (idempotent)"
+( cd "$D" && git init -q && bash scripts/sync-egm.sh --from "$U" >/dev/null 2>&1 && bash scripts/sync-egm.sh --from "$U" >/dev/null 2>&1 ); assert_code "$?" "0" "[$LAYOUT] sync-egm.sh runs twice from a local checkout"
+assert_contains "$(cat "$D/.claude/agents/egm-design.md")" ".devpilot/egm/agents/design_critic.md" "[$LAYOUT] sync rewrites adapter paths"
+assert_contains "$(cat "$D/.devpilot/egm/skills/egm-review/SKILL.md")" "/dp-spec resolve" "[$LAYOUT] sync maps /egm: commands to /dp-spec"
+assert_contains "$(cat "$D/.devpilot/egm/skills/egm-review/SKILL.md")" "with egm-design;" "[$LAYOUT] sync drops the plugin namespace from agent names"
+assert_eq "$(cat "$D/.devpilot/egm/DEVPILOT.md")" "mine" "[$LAYOUT] sync never overwrites DevPilot's DEVPILOT.md"
+assert_eq "$(grep -c 'DEVPILOT.md' "$D/.devpilot/egm/skills/egm-review/SKILL.md")" "1" "[$LAYOUT] sync adds the DevPilot note once (idempotent)"
 rm -rf "$D" "$U"
+done
+# An unknown layout stops before anything is deleted.
+D=$(sandbox); U=$(mktemp -d); mkdir -p "$U/somewhere-else" "$D/.devpilot/egm/skills/egm-review" && echo keep > "$D/.devpilot/egm/skills/egm-review/SKILL.md"
+( cd "$D" && bash scripts/sync-egm.sh --from "$U" >/dev/null 2>&1 ); assert_code "$?" "1" "sync refuses a checkout it does not recognise"
+assert_eq "$(cat "$D/.devpilot/egm/skills/egm-review/SKILL.md")" "keep" "…and leaves the vendored copy alone"
+rm -rf "$D" "$U"
+PIN=$(sed -n 's/^PIN="\([^"]*\)".*/\1/p' "$REPO/scripts/sync-egm.sh"); PIN_SHA=$(sed -n 's/.*PIN_SHA="\([^"]*\)".*/\1/p' "$REPO/scripts/sync-egm.sh")
+assert_contains "$(cat "$EGM/UPSTREAM")" "ref: $PIN" "the vendored EGM is the pinned release"
+assert_contains "$(cat "$EGM/UPSTREAM")" "commit: $PIN_SHA" "…at the reviewed commit"
+BROKEN=""; while IFS=: read -r f _ m; do t=${m#*(}; t=${t%)}; t=${t%%#*}; [ -e "$(dirname "$f")/$t" ] || BROKEN="$BROKEN ${f#"$EGM"/}→$t"; done <<EOF2
+$(grep -rnoE '\]\((\.\./|references/|[a-z_]+\.md)[^)]*\)' "$EGM" --include=*.md)
+EOF2
+assert_eq "${BROKEN:-none}" "none" "egm: every relative link in the vendored files resolves"
+for d in "$EGM"/skills/*/; do n=$(basename "$d"); case "$n" in egm-review-loop) continue ;; esac
+  assert_contains "$(cat "$REPO/.claude/commands/dp-spec.md")" "\`$n\`" "/dp-spec offers $n"; done
 
 echo "== Claude-only + role-based commands (v5) =="
 CMDS_EXPECTED="dp-build dp-deliver dp-hotfix dp-plan dp-pr dp-release dp-setup dp-spec dp-sprint dp-status dp-test"

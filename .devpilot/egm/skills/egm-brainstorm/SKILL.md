@@ -8,13 +8,16 @@ description: >-
   hypotheses via clarifying questions, review, and iterative refinement.
   Produces an RFC summary for human review or more detailed design with
   egm-draft.
+metadata:
+  logo: assets/icon.svg
 ---
 
-> **DevPilot:** vendored from google/elephant-goldfish-model@b7d9e27 (Apache-2.0). Read `.devpilot/egm/DEVPILOT.md` first — it overrides `docs/claude.md` where they differ. EGM root: `.devpilot/egm`.
+> **DevPilot:** vendored from google/elephant-goldfish-model@95a088f (Apache-2.0). Read `.devpilot/egm/DEVPILOT.md` first — it overrides `docs/claude.md` where they differ. EGM root: `.devpilot/egm`.
 
 # EGM Brainstorm: Interactive Multi-Lens Ideation & Refinement
 
-When running in Codex or ChatGPT Work, first read [Codex integration](../../docs/codex.md).
+In Codex or ChatGPT, apply [Codex integration](../../docs/codex.md) preflight
+before each phase. Stop and report if unreadable.
 In Claude Code or Cowork, read `.devpilot/egm/docs/claude.md` first.
 
 ## Overview
@@ -249,7 +252,8 @@ these into Alternatives Considered and has no other source for them.]
     *   **Option 0: `Publish concepts_brief.md as RFC for team feedback`**:
         *   Write `concepts_brief.md` to `docs/designs/<feature_name>.md` using
             your file-writing tool.
-        *   Register the RFC in `docs/designs/SITEMAP.md` if it exists.
+        *   Register the RFC in the design index: `docs/designs/SITEMAP.md`
+            if it exists, otherwise `docs/designs/README.md` if it exists.
         *   Notify the user in chat that the RFC has been published and can be
             shared with the team for feedback before formal drafting. Remind the
             user that once feedback is gathered, a detailed design can be

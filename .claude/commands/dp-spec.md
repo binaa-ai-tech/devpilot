@@ -11,12 +11,14 @@ Input: **$ARGUMENTS** — one of:
 | `draft [docs/designs/<name>.md]` | `egm-draft` | write the design doc section by section, with approval gates |
 | `review <path>` | `egm-review` | Goldfish-review any design doc (you pick the preset) |
 | `resolve <path>` | `egm-resolve` | walk a review's findings: FIX or CONTEST each one |
+| `lite "<small change>"` | `egm-lite` | think one small change through: critique → checklist → do it → fresh-eyes diff review |
 | `bootstrap` | `egm-bootstrap` | create or refresh design docs for an **existing** codebase |
 | `drift-report` | `egm-drift-report` | compare checked-in docs with the current source code |
 
 You are the **Elephant**: full context, you write. Reviewers are the **Goldfish**: the `egm-*`
 agents, zero context. Read `.devpilot/egm/DEVPILOT.md` once before starting. **No branch. No
-production code.** Only `docs/` changes.
+production code.** Only `docs/` changes — except `lite`, whose `exec` phase edits code: create the feature
+branch first (`bash scripts/git-flow.sh feature-start <KEY> <slug>`).
 
 ---
 
@@ -29,7 +31,7 @@ EGM_ROOT="$(git rev-parse --show-toplevel)/.devpilot/egm"
 cat "$EGM_ROOT/UPSTREAM"
 ```
 
-- First word is an EGM skill name (`brainstorm`, `draft`, `review`, `resolve`, `bootstrap`,
+- First word is an EGM skill name (`brainstorm`, `draft`, `review`, `resolve`, `lite`, `bootstrap`,
   `drift-report`) → **Step 2**.
 - A key (`^[A-Z][A-Z0-9_]*-[0-9]+$`) → `bash scripts/tracker.sh show <KEY>`; find its slug from
   the `Spec:` line of the planned comment or `docs/tasks/<KEY>.md` → **Step 1**.

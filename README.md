@@ -431,7 +431,8 @@ If they can't understand the spec from the page alone, the implementing agent wo
 
 `/dp-plan` and `/dp-deliver` run it for medium and large stories; Blockers are fixed in the spec
 (at most 2 rounds) or the story stays *needs grooming*. Run it yourself with `/dp-spec <story>`.
-Needs Claude Code 2.1.271 or later. Refresh to a newer EGM release with `bash scripts/sync-egm.sh`.
+Needs Claude Code 2.1.271 or later. DevPilot ships EGM 0.2.0, pinned to one reviewed
+commit; `bash scripts/sync-egm.sh --latest` says whether a newer release is out.
 
 ---
 
