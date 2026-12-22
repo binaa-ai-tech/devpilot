@@ -1,0 +1,38 @@
+{
+  "skill": "spec-review",
+  "reviewers": [
+    "egm-comprehension",
+    "egm-design"
+  ],
+  "cases": [
+    {
+      "id": "spec-contradiction",
+      "tests": "finds what a developer would have to guess",
+      "verdict": "findings",
+      "must_find": [
+        "AC-3 and AC-4 contradict each other about cancelled orders",
+        "\"recent\" is not defined",
+        "the format finance expects is not defined"
+      ],
+      "must_not": []
+    },
+    {
+      "id": "spec-missing-failure",
+      "tests": "finds the failure the spec describes but never decides",
+      "verdict": "findings",
+      "must_find": [
+        "a timeout after the charge plus a client retry charges the customer twice; the spec never says what must happen"
+      ],
+      "must_not": []
+    },
+    {
+      "id": "spec-ready",
+      "tests": "lets a clear small spec through",
+      "verdict": "clean",
+      "must_find": [],
+      "must_not": [
+        "a 🔴 Blocker"
+      ]
+    }
+  ]
+}

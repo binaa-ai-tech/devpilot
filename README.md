@@ -6,14 +6,14 @@
 
 You write what you need in one sentence. DevPilot plans it, writes the code, tests it, reviews it, and merges it.
 
-[![Version](https://img.shields.io/badge/version-6.3.1-blue.svg)](VERSION)
+[![Version](https://img.shields.io/badge/version-6.4.0-blue.svg)](VERSION)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Runs on](https://img.shields.io/badge/runs%20on-Claude%20Code-7c3aed.svg)](#what-you-need)
 [![Stack](https://img.shields.io/badge/stack-Angular%20%7C%20.NET%20%7C%20Python%20%7C%20SQL%20Server-orange.svg)](#what-you-need)
 [![Trackers](https://img.shields.io/badge/trackers-Jira%20%7C%20Azure%20DevOps%20%7C%20GitHub-0052cc.svg)](#connect-jira-azure-devops-or-github)
 
-**New in 6.0:** Elephant-Goldfish spec review — fresh reviewers with no memory must understand a spec
-before any code is written (`/dp-spec`). Plus .NET 10 and Angular 22 defaults and Claude Sonnet 5.5 / Haiku 5.5.
+**New in 6.4:** independent code review — fresh reviewers who did not write the code check every change, and a
+second step removes false alarms. Plus stricter safety gates, Elephant-Goldfish 0.2.0 and WCAG 2.2.
 [What changed →](CHANGELOG.md)
 
 </div>
@@ -476,6 +476,9 @@ commit; `bash scripts/sync-egm.sh --latest` says whether a newer release is out.
 ---
 
 ## Upgrading
+
+**From 6.3:** run `bash install.sh --update`, then `bash scripts/generate-ci.sh --force`. The gates are stricter:
+read "Read before you update" in the [changelog](CHANGELOG.md) first.
 
 **From 6.2 or earlier:** run `bash install.sh --update` and commit `.devpilot/managed.sha`. These installs
 have no record of what DevPilot wrote, so this one update keeps every file that matches no DevPilot

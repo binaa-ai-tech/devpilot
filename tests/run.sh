@@ -1095,6 +1095,25 @@ assert_eq "${BROKEN:-none}" "none" "egm: every relative link in the vendored fil
 for d in "$EGM"/skills/*/; do n=$(basename "$d"); case "$n" in egm-review-loop) continue ;; esac
   assert_contains "$(cat "$REPO/.claude/commands/dp-spec.md")" "\`$n\`" "/dp-spec offers $n"; done
 
+echo "== skill evaluations (cases complete, buildable, and they don't give the answer away) =="
+EV="$REPO/tests/evals"
+for SK in review-checklist security-scan spec-review; do
+  J="$EV/$SK.json"
+  assert_eq "$(jq -r .skill "$J" 2>/dev/null)" "$SK" "$SK has an evaluation file"
+  assert_eq "$(jq -r '(.cases | length >= 3) and ([.cases[].verdict] | index("clean") != null)' "$J" 2>/dev/null)" "true" "$SK: 3+ cases, one of them clean"
+  assert_eq "$(jq -r '[.cases[] | select((.verdict == "findings") != ((.must_find | length) > 0))] | length' "$J" 2>/dev/null)" "0" "$SK: every case with findings says which"
+  for A in $(jq -r '.reviewers[]' "$J"); do [ -f "$REPO/.claude/agents/$A.md" ] && ok "$SK: reviewer $A exists" || no "$SK: reviewer $A exists"; done
+  for C in $(jq -r '.cases[].id' "$J"); do
+    D=$(mktemp -d); OUT=$(bash "$EV/build.sh" "$C" "$D" 2>&1); RC=$?
+    assert_code "$RC" "0" "case $C builds"
+    P=$(sed -n 's/^PACKET=//p;s/^SPEC=//p' <<< "$OUT" | head -1)
+    [ -n "$P" ] && [ -e "$P" ] && ok "case $C: the reviewer has something to read" || no "case $C: the reviewer has something to read"
+    assert_eq "$(grep -rlF -- "$C" "$D" --exclude-dir=.git 2>/dev/null | wc -l | tr -d ' ')" "0" "case $C: its name is not in what the reviewer sees"
+    rm -rf "$D"
+  done
+done
+assert_eq "$(ls "$EV/cases" | sort | tr '\n' ' ')" "$(jq -r '.cases[].id' "$EV"/*.json | sort | tr '\n' ' ')" "every case folder is listed, and every listed case exists"
+
 echo "== platform: command headers, workflow permissions, action versions =="
 for C in "$REPO"/.claude/commands/*.md; do
   n=$(basename "$C" .md); H=$(awk 'NR==1 && $0!="---"{exit} NR>1 && $0=="---"{exit} NR>1' "$C")
