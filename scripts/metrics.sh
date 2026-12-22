@@ -38,7 +38,7 @@ tasks() {
   echo "  Work items       : $total"
   echo "  In progress      : $inprog"
   echo "  Done             : $done_n"
-  if printf '%s' "$cmds" | grep -q .; then
+  if grep -q . <<< "$cmds"; then
     echo "  By command:"
     printf '%s' "$cmds" | grep -v '^$' | sort | uniq -c | sort -rn | sed 's/^/    /'
   fi

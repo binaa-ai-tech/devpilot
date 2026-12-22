@@ -5,18 +5,20 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash scripts/session-start.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/scripts/session-start.sh",
+            "timeout": 60
           }
         ]
       }
     ],
     "PreToolUse": [
       {
-        "matcher": "Edit|Write|MultiEdit",
+        "matcher": "Edit|Write|NotebookEdit|Bash",
         "hooks": [
           {
             "type": "command",
-            "command": "bash scripts/scope-hook.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/scripts/scope-hook.sh",
+            "timeout": 10
           }
         ]
       }
@@ -26,7 +28,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash scripts/usage-hook.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/scripts/usage-hook.sh",
+            "timeout": 30
           }
         ]
       }
@@ -36,13 +39,24 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash scripts/usage-hook.sh"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/scripts/usage-hook.sh",
+            "timeout": 30
           }
         ]
       }
     ]
   },
   "permissions": {
+    "deny": [
+      "Read(./.devpilot/config.sh)",
+      "Read(./.env)",
+      "Read(./.env.local)",
+      "Read(./.env.*.local)",
+      "Bash(git push * --force* main*)",
+      "Bash(git push * --force* develop*)",
+      "Bash(git push * main* --force*)",
+      "Bash(git push * develop* --force*)"
+    ],
     "allow": [
       "Bash(bash scripts/audit.sh *)",
       "Bash(bash scripts/azdo.sh *)",
@@ -126,7 +140,21 @@
       "Bash(CONFIRM=1 bash scripts/deploy.sh *)",
       "Bash(git push --force *)",
       "Bash(git push -f *)",
-      "Bash(git reset --hard *)"
+      "Bash(git reset --hard *)",
+      "Bash(bash scripts/run-tests.sh cmd *)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f)",
+      "Bash(git push * -f *)",
+      "Bash(git push * +*)",
+      "Bash(git push * --delete *)",
+      "Bash(git push * --mirror*)",
+      "Bash(git push * main)",
+      "Bash(git push * main *)",
+      "Bash(git push *:main*)",
+      "Bash(git push * master)",
+      "Bash(git push *:master*)",
+      "Bash(git branch -D *)",
+      "Bash(git tag -d *)"
     ]
   }
 }

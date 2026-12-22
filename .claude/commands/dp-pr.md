@@ -90,7 +90,7 @@ For each unresolved thread:
    it in `docs/tests/removed-tests.md` (test, file, symptom, what was ruled out, date, Story key) and
    open a follow-up item to rewrite it (`.claude/skills/test-design/SKILL.md` → Flaky tests).
 4. **Local ladder before pushing** — `bash scripts/run-tests.sh all`,
-   `STRICT=1 bash scripts/test-guard.sh`, `bash scripts/audit.sh`, and — when the fix touched
+   `STRICT=1 bash scripts/test-guard.sh`, `STRICT=1 bash scripts/audit.sh`, and — when the fix touched
    runtime code — `bash scripts/verify.sh run <KEY>` again (the old report proves the old code). Push only a locally green
    commit: `fix(ci): <what>`.
 5. Wait for CI on the new head; green → Step 3, red → next cycle.

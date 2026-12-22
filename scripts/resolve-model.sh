@@ -46,7 +46,7 @@ tier_model() { cfg_deep coding_models claude "$(norm_tier "$1")"; }
 resolve_suggest() {
   local task="${*:-}" words complex=0 tier m
   words=$(printf '%s' "$task" | wc -w | tr -d ' ')
-  if printf '%s' "$task" | grep -qiE 'architect|refactor|migrat|redesign|schema|concurren|distributed|security|performance|multiple|across (layers|services)'; then
+  if grep -qiE 'architect|refactor|migrat|redesign|schema|concurren|distributed|security|performance|multiple|across (layers|services)' <<< "$task"; then
     complex=1
   fi
   [ "${words:-0}" -gt 40 ] && complex=1

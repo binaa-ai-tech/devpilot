@@ -15,7 +15,12 @@
 #   rules-guard.sh lock <KEY…> [--tooling]    build guard on for the current branch
 #   rules-guard.sh unlock                     build guard off
 #   rules-guard.sh guard <path>               hook check: exit 2 + reason when the edit is blocked
+#   rules-guard.sh guard-cmd <command>        same check for a shell command that writes a protected file
 #   rules-guard.sh status                     is a build guard active?
+#
+# guard-cmd reads the common ways to write a file from a shell (redirects, tee, sed -i, cp, mv, rm,
+# git checkout …). It is a speed bump, not a sandbox: `touched` compares the finished diff at the
+# review and merge gates, so an edit that slips past it still needs a human.
 #
 # --tooling: the Story itself targets DevPilot tooling ("Tooling: yes" in its item brief) —
 # edits are allowed, and the review still flags them (touched).
@@ -33,22 +38,50 @@ BANNER="⚠️ This change edits the checks that judge it — human review requi
 PROTECTED=".claude/skills/*
 .claude/commands/*
 .claude/agents/*
+.claude/rules/*
+.claude/hooks/*
 .claude/settings.json
+.claude/settings.local.json
+.mcp.json
 .devpilot/rules/*
 .devpilot/rules.md
+.devpilot/process.md
 .devpilot/reliability-checklist.md
 .devpilot/prompts/*
+.devpilot/templates/*
+.devpilot/egm/*
 .devpilot/protected-paths
+.devpilot/keep-local
 CLAUDE.md
-scripts/test-guard.sh
-scripts/test-guard.exempt
-scripts/rules-guard.sh
-scripts/scope-hook.sh
-scripts/verify.sh
-scripts/reliability.sh
+*/CLAUDE.md
+CLAUDE.local.md
+REVIEW.md
+project.config.md
+scripts/audit.sh
+scripts/close-delivery.sh
+scripts/commit-gate.sh
+scripts/deploy.sh
+scripts/generate-ci.sh
+scripts/git-flow.sh
 scripts/install-git-hooks.sh
+scripts/open-pr.sh
+scripts/protect-branches.sh
+scripts/reliability.sh
+scripts/review-metrics.sh
+scripts/rollback.sh
+scripts/rules-guard.sh
+scripts/run-tests.sh
+scripts/scope-guard.sh
+scripts/scope-hook.sh
+scripts/smoke.sh
+scripts/test-guard.exempt
+scripts/test-guard.sh
+scripts/verify.sh
+scripts/version.sh
 .github/workflows/*
-.github/CODEOWNERS"
+.github/actions/*
+.github/CODEOWNERS
+azure-pipelines*.yml"
 
 base_branch() {
   local b; b=$(grep '^base_branch:' project.config.md 2>/dev/null | head -1 | sed 's/base_branch:[[:space:]]*//' | tr -d '"' | awk '{print $1}')
@@ -98,6 +131,34 @@ lock_field() { [ -f "$LOCK" ] && sed -n "s/^$1=//p" "$LOCK" | head -1; }
 lock_active() {
   [ -f "$LOCK" ] || return 1
   [ "$(lock_field branch)" = "$(git branch --show-current 2>/dev/null)" ]
+}
+
+block() {
+  echo "rules-guard: '$(rel "$1")' is one of the checks that judge this change — blocked while building $(lock_field keys)." >&2
+  echo "  A build may not edit its own rules, skills, gate scripts or CI workflows." >&2
+  echo "  Story really about DevPilot tooling? Put 'Tooling: yes' in its brief, then: bash scripts/rules-guard.sh lock $(lock_field keys) --tooling" >&2
+  echo "  Build finished or abandoned? bash scripts/rules-guard.sh unlock" >&2
+  exit 2
+}
+
+# write_targets <command> → the files a shell command writes, one per line (best effort)
+write_targets() {
+  printf '%s\n' "$1" | tr -d "\"'" | sed -E 's/[0-9&]*>>?\|?/ > /g; s/> *&[0-9]//g' | tr ';|&()' '\n\n\n\n\n' | awk '
+    { n = 0; prev = ""
+      for (i = 1; i <= NF; i++) {
+        if (prev == ">") print $i
+        else if ($i != ">") w[++n] = $i
+        prev = $i
+      }
+      i = 1
+      while (i <= n && (w[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/ || w[i] ~ /^(sudo|env|command|time|do|then|else|xargs)$/)) i++
+      c = w[i]; sub(/.*\//, "", c); all = 0
+      if (c ~ /^(tee|rm|mv|truncate|ln|dd|patch|unlink)$/) all = 1
+      else if (c ~ /^(sed|perl|ruby)$/) { for (j = i + 1; j <= n; j++) if (w[j] ~ /^(-[A-Za-z]*i|--in-place)/) all = 1 }
+      else if (c ~ /^(cp|install|rsync)$/) print w[n]
+      else if (c == "git" && w[i+1] ~ /^(checkout|restore|rm|mv)$/) all = 1
+      if (all) for (j = i + 1; j <= n; j++) { t = w[j]; sub(/^of=/, "", t); if (t !~ /^-/) print t }
+    }'
 }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
@@ -158,11 +219,18 @@ EOF
     lock_active || exit 0
     [ "$(lock_field tooling)" = "yes" ] && exit 0
     is_protected "$1" || exit 0
-    echo "rules-guard: '$(rel "$1")' is one of the checks that judge this change — blocked while building $(lock_field keys)." >&2
-    echo "  A build may not edit its own rules, skills, gate scripts or CI workflows." >&2
-    echo "  Story really about DevPilot tooling? Put 'Tooling: yes' in its brief, then: bash scripts/rules-guard.sh lock $(lock_field keys) --tooling" >&2
-    echo "  Build finished or abandoned? bash scripts/rules-guard.sh unlock" >&2
-    exit 2 ;;
+    block "$1" ;;
+
+  guard-cmd)
+    [ -n "${1:-}" ] || exit 0
+    lock_active || exit 0
+    [ "$(lock_field tooling)" = "yes" ] && exit 0
+    while IFS= read -r t; do
+      [ -n "$t" ] && is_protected "$t" && block "$t"
+    done <<EOF
+$(write_targets "$1")
+EOF
+    exit 0 ;;
 
   status)
     if lock_active; then echo "build guard ON — branch $(lock_field branch) · keys $(lock_field keys) · tooling $(lock_field tooling)"
@@ -170,5 +238,5 @@ EOF
     else echo "build guard off"; fi ;;
 
   *)
-    sed -n '10,17p' "$0" | sed 's/^# \{0,3\}//'; exit 2 ;;
+    sed -n '10,18p' "$0" | sed 's/^# \{0,3\}//'; exit 2 ;;
 esac

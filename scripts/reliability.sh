@@ -115,7 +115,7 @@ $files
 EOF
     fi
     if [ -z "$hit" ] && [ -n "$code" ] && [ -n "$lines" ]; then
-      l=$(printf '%s\n' "$lines" | grep -iE -m1 -- "$code" 2>/dev/null || true)
+      l=$(grep -iE -m1 -- "$code" <<< "$lines" 2>/dev/null || true)
       [ -n "$l" ] && { hit=1; why="line \`$(printf '%s' "$l" | cut -f1)\`: $(printf '%s' "$l" | cut -f2- | cut -c1-100)"; }
     fi
     [ -z "$hit" ] && continue

@@ -243,7 +243,7 @@ if [ "$PYTHON" = 1 ]; then cat <<YML
           python -m pip install --upgrade pip
           $PY_INSTALL
           [ -f requirements-dev.txt ] && pip install -r requirements-dev.txt || true
-          pip install pytest pytest-asyncio httpx$PY_RUFF_PKG
+          pip install pytest pytest-asyncio httpx pip-audit$PY_RUFF_PKG
 YML
 [ "$PY_RUFF" = 1 ] && cat <<YML
       - name: lint (Python · ruff)
@@ -364,7 +364,7 @@ if [ "$PYTHON" = 1 ]; then cat <<YML
           python -m pip install --upgrade pip
           $PY_INSTALL
           [ -f requirements-dev.txt ] && pip install -r requirements-dev.txt || true
-          pip install pytest pytest-asyncio httpx$PY_RUFF_PKG
+          pip install pytest pytest-asyncio httpx pip-audit$PY_RUFF_PKG
         workingDirectory: $PY_DIR
         displayName: pip install (Python)
 YML

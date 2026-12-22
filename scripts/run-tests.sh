@@ -8,7 +8,8 @@
 # .claude/skills/token-lean-testing/SKILL.md.
 #
 #   bash scripts/run-tests.sh [angular|dotnet|python|e2e|all]   # default: all
-#   bash scripts/run-tests.sh cmd "<command>"            # wrap any command
+#   bash scripts/run-tests.sh build [angular|dotnet]     # lint + production build
+#   bash scripts/run-tests.sh cmd "<command>"            # wrap any command (asks for permission)
 #   bash scripts/run-tests.sh dotnet -- --filter "FullyQualifiedName~Orders"
 #   bash scripts/run-tests.sh python -- -k orders
 #
@@ -27,6 +28,10 @@ mkdir -p "$LOG_DIR"
 MODE="${1:-all}"
 [ $# -gt 0 ] && shift
 CUSTOM_CMD=""
+BUILD_ONLY=""
+if [ "$MODE" = "build" ]; then
+  case "${1:-}" in angular|dotnet) BUILD_ONLY="$1"; shift ;; esac
+fi
 if [ "$MODE" = "cmd" ]; then
   CUSTOM_CMD="${1:-}"
   [ $# -gt 0 ] && shift
@@ -122,6 +127,22 @@ run_python() {
   run_suite python "$dir" "$py" -m pytest -q -p no:cacheprovider ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
 }
 
+# Angular lint (when configured) + production build, .NET build — no stamp: a build is not a test.
+run_build() {
+  local dir
+  if [ "$BUILD_ONLY" != dotnet ]; then
+    dir=$(find_dir 3 angular.json)
+    if [ -n "$dir" ]; then
+      grep -qE '"lint"[[:space:]]*:[[:space:]]*\{' "$dir/angular.json" && run_suite lint-angular "$dir" npx ng lint
+      run_suite build-angular "$dir" npx ng build --configuration=production
+    fi
+  fi
+  if [ "$BUILD_ONLY" != angular ]; then
+    dir=$(find_dir 3 '*.sln' '*.slnx'); [ -z "$dir" ] && dir=$(find_dir 4 '*.csproj')
+    [ -n "$dir" ] && run_suite build-dotnet "$dir" dotnet build --nologo --verbosity quiet
+  fi
+}
+
 run_e2e() {
   local dir; dir=$(find_dir 3 'playwright.config.ts' 'playwright.config.js' 'playwright.config.mjs')
   [ -z "$dir" ] && { [ "$MODE" = "e2e" ] && echo "⚠️  no playwright.config found"; return; }
@@ -134,13 +155,14 @@ case "$MODE" in
   python)  run_python ;;
   e2e)     run_e2e ;;
   all)     run_dotnet; run_python; run_angular; run_e2e ;;
+  build)   run_build ;;
   cmd)     run_suite cmd . bash -c "$CUSTOM_CMD" ;;
-  *) echo "usage: run-tests.sh [angular|dotnet|python|e2e|all|cmd \"<command>\"] [-- extra args]" >&2; exit 2 ;;
+  *) echo "usage: run-tests.sh [angular|dotnet|python|e2e|all|build|cmd \"<command>\"] [-- extra args]" >&2; exit 2 ;;
 esac
 
 [ $RAN -eq 0 ] && echo "ℹ️  no test suites detected"
-# Verification stamp for the commit trailer (commit-gate.sh): real suites only, not `cmd`.
-if [ $RAN -gt 0 ] && [ "$MODE" != "cmd" ] && [ -f "$ROOT/scripts/commit-gate.sh" ]; then
+# Verification stamp for the commit trailer (commit-gate.sh): real suites only, not `cmd` / `build`.
+if [ $RAN -gt 0 ] && [ "$MODE" != "cmd" ] && [ "$MODE" != "build" ] && [ -f "$ROOT/scripts/commit-gate.sh" ]; then
   bash "$ROOT/scripts/commit-gate.sh" mark tests "$([ $FAILED -gt 0 ] && echo fail || echo pass)" 2>/dev/null || true
 fi
 [ $FAILED -gt 0 ] && exit 1

@@ -62,8 +62,8 @@ creds_ok() {
   case "$1" in
     jira)   [ -n "$JIRA_BASE_URL" ] && [ -n "$JIRA_EMAIL" ] && [ -n "$JIRA_API_TOKEN" ] && [ -n "$JIRA_PROJECT_KEY" ] ;;
     azure)  [ -n "$AZDO_PAT" ] && { { [ -n "$AZDO_ORG_URL" ] && [ -n "$AZDO_PROJECT" ]; } \
-              || dp_remote_url | grep -qE 'dev\.azure\.com|visualstudio\.com'; } ;;
-    github) gh_ok || { [ -n "$GITHUB_TOKEN" ] && { [ -n "$GITHUB_REPO" ] || dp_remote_url | grep -q 'github\.com'; }; } ;;
+              || grep -qE 'dev\.azure\.com|visualstudio\.com' <<< "$(dp_remote_url)"; } ;;
+    github) gh_ok || { [ -n "$GITHUB_TOKEN" ] && { [ -n "$GITHUB_REPO" ] || grep -q 'github\.com' <<< "$(dp_remote_url)"; }; } ;;
     *)      return 0 ;;
   esac
 }

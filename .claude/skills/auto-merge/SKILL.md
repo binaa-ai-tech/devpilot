@@ -23,7 +23,8 @@ below. Waiting on human action when every gate is green is a defect, not caution
    `STRICT=1 bash scripts/test-guard.sh` passes (`test-guard`): every changed
    source file has a covering test or a justified exemption in the PR body.
    A green suite with no test for the new behavior fails this gate.
-3. **Dependency audit** — `bash scripts/audit.sh`; no new high/critical CVEs.
+3. **Dependency audit** — `STRICT=1 bash scripts/audit.sh`: exit 1 = high/critical CVEs, exit 2 = a scan
+   could not run (not verified, so not a pass).
 4. **Review gate** — no open 🔴 (`review-checklist`, read from the base branch:
    `rules-guard.sh show`); `security-scan` applied to any auth/input diff.
 5. **QA verdict** — PASS on every acceptance criterion (`docs/qa/<slug>.md`).

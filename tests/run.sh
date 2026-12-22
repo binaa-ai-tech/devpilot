@@ -384,7 +384,7 @@ exit 0
 EOF
   chmod +x "$FK/$T"
 done
-D=$(sandbox); mkdir -p "$D/.devpilot"; cp -r "$REPO/.devpilot/templates" "$D/.devpilot/"
+D=$(sandbox); mkdir -p "$D/.devpilot"; cp -R "$REPO/.devpilot/templates" "$D/.devpilot/"
 mkdir -p "$D/out/api" "$D/out/web/web/browser" "$D/out/db"
 echo 2.0.0 > "$D/out/VERSION"; echo '{}' > "$D/out/api/Shop.Api.runtimeconfig.json"
 echo '<html>' > "$D/out/web/web/browser/index.html"; echo 'SELECT 1' > "$D/out/db/migrations.sql"
@@ -561,6 +561,27 @@ assert_code "$RC" "1" "TEST_GUARD_EXEMPT points the guard at another list"
 assert_contains "$OUT" "missing: 2" "the override list replaces the default one"
 ( cd "$D" && bash "$REPO/install.sh" --update >/dev/null 2>&1; [ -f scripts/test-guard.exempt ] ) && ok "install.sh --update keeps scripts/test-guard.exempt" || no "install.sh --update keeps scripts/test-guard.exempt"
 rm -rf "$D"
+# Coverage means a real test of THIS file, not a name that happens to contain it.
+D=$(sandbox)
+( cd "$D" && git checkout -qb develop && mkdir -p src api tests && printf 'import { ReorderList } from "./reorder-list";\nit("moves an order", () => {});\n' > src/reorder-list.spec.ts \
+  && echo base > base.txt && git add -A && git commit -qm base && git checkout -qb feature/y \
+  && printf 'export class Order {}\n' > src/order.ts && git add -A && git commit -qm "feat: order" )
+guard() { ( cd "$D" && STRICT=1 bash scripts/test-guard.sh >/dev/null 2>&1 ); echo $?; }
+assert_eq "$(guard)" "1" "reorder-list.spec.ts does not cover order.ts"
+( cd "$D" && : > src/order.spec.ts ); assert_eq "$(guard)" "1" "an empty order.spec.ts does not cover order.ts"
+( cd "$D" && printf 'describe("order", () => { it("adds", () => {}) })\n' > src/order.spec.ts ); assert_eq "$(guard)" "0" "order.spec.ts with a test covers order.ts"
+( cd "$D" && rm src/order.spec.ts && printf 'import { Order } from "@app/orders";\nit("adds", () => {});\n' > src/checkout.spec.ts ); assert_eq "$(guard)" "0" "a spec that imports the class covers it"
+( cd "$D" && rm src/checkout.spec.ts && printf 'import {\n  Order,\n  Line\n} from "@app/orders";\nit("adds", () => {});\n' > src/checkout.spec.ts ); assert_eq "$(guard)" "0" "a multi-line import counts"
+( cd "$D" && printf 'def test_order():\n    pass\n' > tests/test_order.py && rm src/checkout.spec.ts ); assert_eq "$(guard)" "1" "a Python test does not cover a TypeScript file"
+( cd "$D" && printf 'export class Order {}\n' > src/order.spec.ts ); assert_eq "$(guard)" "1" "a spec file with no test in it does not count"
+( cd "$D" && printf 'it("a", () => {});\n' > src/order.spec.ts && printf 'public class Rate {}\n' > api/Rate.cs && printf '// Rate is tested later\n[Fact] void X() { Separate(); }\n' > tests/SeparateTests.cs ); assert_eq "$(guard)" "1" "an untracked source file is checked, a comment is not a test"
+( cd "$D" && printf '[Fact] void X() { new Rate(); }\n' > tests/PricingTests.cs ); assert_eq "$(guard)" "0" "a .NET test that uses the class covers it"
+( cd "$D" && printf 'def rate(): pass\n' > api/fx.py ); assert_eq "$(guard)" "1" "fx.py without a test is reported"
+( cd "$D" && printf 'from api.fx import rate\ndef test_rate():\n    rate()\n' > tests/test_rates.py ); assert_eq "$(guard)" "0" "a pytest module that imports it covers it"
+# a stale local base must not hide the change: origin/<base> wins
+( cd "$D" && git update-ref refs/remotes/origin/develop develop && git add -A && git commit -qm "feat: all" && printf 'export class Late {}\n' > src/late.ts && git add -A && git commit -qm "feat: late" && git branch -f develop HEAD )
+assert_eq "$(guard)" "1" "test-guard compares with origin/<base>, not a moved local base"
+rm -rf "$D"
 
 # --update only refreshes an existing install, and never runs inside DevPilot's own repo
 P=$(mktemp -d); mkdir -p "$P/real-project"
@@ -627,6 +648,12 @@ assert_contains "$(cat "$REPO/scripts/update-org.sh")" "update-skipped.txt" "upd
   && bash "$REPO/install.sh" --update >/dev/null 2>&1 )
 assert_eq "$(jq -r '.permissions.allow | map(select(. == "Bash(git merge *)" or . == "Bash(git tag *)")) | length' "$D/.claude/settings.json")" "0" "--update never allows a rule the team put under ask or deny"
 assert_eq "$(jq -r '.permissions.ask | index("Bash(git merge *)") != null' "$D/.claude/settings.json")" "true" "the team's ask rule stays"
+# An older install gets the hook fixes; a hook the team wrote stays as it is.
+( cd "$D" && jq '.hooks.PreToolUse = [{matcher:"Edit|Write|MultiEdit",hooks:[{type:"command",command:"bash scripts/scope-hook.sh"},{type:"command",command:"./our-hook.sh"}]}] | .permissions.deny = []' .claude/settings.json > s && mv s .claude/settings.json && bash "$REPO/install.sh" --update >/dev/null 2>&1 )
+assert_eq "$(jq -r '.hooks.PreToolUse[0].matcher' "$D/.claude/settings.json")" "Edit|Write|NotebookEdit|Bash" "--update moves the old scope hook to the new matcher"
+assert_eq "$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$D/.claude/settings.json")" 'bash "$CLAUDE_PROJECT_DIR"/scripts/scope-hook.sh' "--update runs DevPilot hooks from the project root"
+assert_eq "$(jq -r '.hooks.PreToolUse[0].hooks[1].command' "$D/.claude/settings.json")" "./our-hook.sh" "--update leaves the team's own hook alone"
+assert_eq "$(jq -r '.permissions.deny | index("Read(./.devpilot/config.sh)") != null' "$D/.claude/settings.json")" "true" "--update adds the deny rules"
 ( cd "$D" && echo '.claude/settings.json' > .devpilot/keep-local && jq '.permissions.allow = ["Bash(ls)"]' .claude/settings.json > s && mv s .claude/settings.json && bash "$REPO/install.sh" --update >/dev/null 2>&1 )
 assert_eq "$(jq -c '.permissions.allow' "$D/.claude/settings.json")" '["Bash(ls)"]' ".claude/settings.json in keep-local is not merged"
 rm -rf "$D"
@@ -720,6 +747,35 @@ mv "$D/project.config.md.orig" "$D/project.config.md"
 ( cd "$D" && bash scripts/status.sh >/dev/null 2>&1 ); assert_code "$?" "0" "status runs"
 ( cd "$D" && bash scripts/metrics.sh >/dev/null 2>&1 ); assert_code "$?" "0" "metrics runs"
 ( cd "$D" && bash scripts/audit.sh >/dev/null 2>&1 ); assert_code "$?" "0" "audit runs (no manifest)"
+# audit.sh never calls an unscanned project clean (fake npm / dotnet / pip-audit)
+A=$(sandbox); F=$(mktemp -d)
+printf '#!/bin/sh\npwd >> "%s/npm.dirs"\nexit "${NPM_RC:-0}"\n' "$F" > "$F/npm"
+printf '#!/bin/sh\n[ -n "$DOTNET_OUT" ] && cat "$DOTNET_OUT"\nexit "${DOTNET_RC:-0}"\n' > "$F/dotnet"
+printf '#!/bin/sh\necho "$@" >> "%s/pip.args"\n[ -n "$PIP_OUT" ] && echo "$PIP_OUT"\nexit "${PIP_RC:-0}"\n' "$F" > "$F/pip-audit"
+chmod +x "$F"/*
+audit() { ( cd "$A" && PATH="$F:$PATH" STRICT=1 bash scripts/audit.sh 2>&1 ); }
+mkdir -p "$A/web" && echo '{"dependencies":{"x":"1"}}' > "$A/web/package.json"
+OUT=$(audit); assert_code "$?" "2" "audit: a package.json without a lockfile is not verified (rc 2)"
+assert_contains "$OUT" "web/package.json" "audit names the unverified manifest"
+echo '{}' > "$A/web/package-lock.json"
+OUT=$(audit); assert_code "$?" "0" "audit: a clean npm project in web/ passes"
+assert_contains "$(cat "$F/npm.dirs")" "/web" "audit scans the npm project in a subfolder"
+printf '#!/bin/sh\necho "3 high severity vulnerabilities"\nexit 1\n' > "$F/npm"
+audit >/dev/null; assert_code "$?" "1" "audit: npm vulnerabilities in web/ fail STRICT"
+printf '#!/bin/sh\necho "npm error audit endpoint returned an error"\nexit 1\n' > "$F/npm"
+audit >/dev/null; assert_code "$?" "2" "audit: npm audit that could not run is not verified"
+rm -rf "$A/web"; mkdir -p "$A/api" && echo '<Project/>' > "$A/api/Api.csproj"
+DOTNET_RC=1 audit >/dev/null; assert_code "$?" "2" "audit: a failed dotnet scan is not clean"
+{ echo 'Project `Api` has the following vulnerable packages'; i=0; while [ $i -lt 6000 ]; do echo "   > Pkg$i  1.0.0  1.0.0  High  https://example.test/$i"; i=$((i+1)); done; } > "$F/long.txt"
+DOTNET_OUT="$F/long.txt" audit >/dev/null; assert_code "$?" "1" "audit: a very long vulnerable .NET report is caught"
+echo 'The given project `Api` has no vulnerable packages given the current sources.' > "$F/ok.txt"
+DOTNET_OUT="$F/ok.txt" audit >/dev/null; assert_code "$?" "0" "audit: a clean .NET report passes"
+rm -rf "$A/api"; echo 'fastapi==0.1' > "$A/requirements.txt"
+PIP_RC=1 PIP_OUT="Found 2 known vulnerabilities in 1 package" audit >/dev/null; assert_code "$?" "1" "audit: pip-audit findings fail STRICT"
+PIP_RC=1 PIP_OUT="no matching distribution" audit >/dev/null; assert_code "$?" "2" "audit: a failed pip-audit is not clean"
+assert_contains "$(cat "$F/pip.args")" "-r ./requirements.txt" "audit scans the project's requirements, not the machine's Python"
+( cd "$A" && PATH="$F:$PATH" PIP_RC=1 bash scripts/audit.sh >/dev/null 2>&1 ); assert_code "$?" "0" "audit: advisory mode never fails the step"
+rm -rf "$A" "$F"
 rm -rf "$D"
 
 echo "== changelog.sh =="
@@ -1054,6 +1110,13 @@ assert_contains "$SET" '"Bash(bash scripts/tracker.sh *)"' "routine DevPilot scr
 assert_contains "$SET" '"Bash(bash scripts/deploy.sh *)"' "deploy is listed"
 assert_eq "$(jq -r '.permissions.allow | map(select(test("deploy\\.sh|rollback\\.sh|update-org\\.sh|--force"))) | length' "$REPO/.claude/settings.json")" "0" "deploy / rollback / org update / force-push are never auto-allowed"
 assert_eq "$(jq -r '.permissions.ask | map(select(test("deploy\\.sh"))) | length' "$REPO/.claude/settings.json")" "2" "deploy always asks (incl. CONFIRM=1)"
+assert_eq "$(jq -r '.permissions.ask | index("Bash(bash scripts/run-tests.sh cmd *)") != null' "$REPO/.claude/settings.json")" "true" "run-tests.sh cmd (any shell command) asks"
+for R in 'Bash(git push * --force*)' 'Bash(git push * +*)' 'Bash(git push * main)' 'Bash(git push *:main*)'; do
+  assert_eq "$(jq -r --arg r "$R" '.permissions.ask | index($r) != null' "$REPO/.claude/settings.json")" "true" "asks first: $R"
+done
+assert_eq "$(jq -r '.permissions.deny | index("Read(./.devpilot/config.sh)") != null' "$REPO/.claude/settings.json")" "true" "the secrets file is never read into context"
+assert_eq "$(jq -r '[.hooks[][].hooks[] | select((.command | contains("$CLAUDE_PROJECT_DIR")) and (.timeout != null))] | length' "$REPO/.claude/settings.json")" "4" "hooks run from the project root with a timeout"
+assert_contains "$(jq -r '.hooks.PreToolUse[0].matcher' "$REPO/.claude/settings.json")" "Bash" "the rules guard also sees shell edits"
 MISSING=""
 for f in "$REPO"/scripts/*.sh; do
   n=$(basename "$f")
@@ -1083,7 +1146,7 @@ for f in "$REPO"/scripts/*.sh "$REPO"/.claude/skills/*/ "$REPO"/.devpilot/prompt
   c=$(grep -rlF "$n" "$REPO/.claude/commands" "$REPO/.claude/agents" "$REPO/.claude/skills" "$REPO/.devpilot" "$REPO/scripts" "$REPO/CLAUDE.md" "$REPO/README.md" "$REPO/docs" 2>/dev/null \
       | grep -v -e "$SELF" -e '/skills/README.md$' | head -1)
   # A hook command in settings.json or a run from install.sh also counts (permission rules don't).
-  [ -n "$c" ] || c=$( { jq -r '.. | .command? // empty' "$REPO/.claude/settings.json"; grep -v '^ *#' "$REPO/install.sh"; } | grep -F "bash scripts/$n" | head -1)
+  [ -n "$c" ] || c=$( { jq -r '.. | .command? // empty' "$REPO/.claude/settings.json"; grep -v '^ *#' "$REPO/install.sh"; } | grep -F -e "bash scripts/$n" -e "/scripts/$n" | head -1)
   [ -n "$c" ] || UNUSED="$UNUSED $n"
 done
 assert_eq "${UNUSED:-none}" "none" "every script, skill, prompt and template is used by a command, agent, skill or script"
@@ -1427,10 +1490,13 @@ D=$(sandbox)
   && printf 'on: push\n' > .github/workflows/ci.yml && echo code > src/app.ts \
   && git add -A && git commit -qm base && git branch -M develop && git checkout -qb feature/msk-1-x )
 for P in .claude/skills/x/SKILL.md .claude/commands/dp-pr.md .claude/settings.json .devpilot/rules/dotnet.md .devpilot/rules.md \
-         .devpilot/reliability-checklist.md CLAUDE.md scripts/test-guard.sh scripts/test-guard.exempt .github/workflows/ci.yml; do
+         .devpilot/reliability-checklist.md CLAUDE.md scripts/test-guard.sh scripts/test-guard.exempt .github/workflows/ci.yml \
+         scripts/audit.sh scripts/run-tests.sh scripts/commit-gate.sh scripts/open-pr.sh scripts/generate-ci.sh scripts/deploy.sh \
+         scripts/close-delivery.sh project.config.md REVIEW.md web/CLAUDE.md .claude/rules/api.md .claude/settings.local.json \
+         .mcp.json .devpilot/process.md .devpilot/egm/agents/style.md .devpilot/templates/team/item-brief.md azure-pipelines-cd.yml; do
   assert_code "$(cd "$D" && bash scripts/rules-guard.sh match "$P"; echo $?)" "0" "rules-guard protects $P"
 done
-for P in src/app.ts docs/requirements/x.md scripts/deploy.sh README.md; do
+for P in src/app.ts docs/requirements/x.md scripts/seed-data.sh README.md VERSION CHANGELOG.md; do
   assert_code "$(cd "$D" && bash scripts/rules-guard.sh match "$P"; echo $?)" "1" "rules-guard leaves $P alone"
 done
 assert_code "$(cd "$D" && bash scripts/rules-guard.sh match "$D/CLAUDE.md"; echo $?)" "0" "rules-guard resolves an absolute path"
@@ -1459,6 +1525,31 @@ assert_contains "$OUT" "Tooling: yes" "the block message names the tooling flag"
 hook ".github/workflows/ci.yml" >/dev/null; assert_code "$?" "2" "build guard blocks an edit to a CI workflow"
 hook "scripts/test-guard.exempt" >/dev/null; assert_code "$?" "2" "build guard blocks widening the test-guard exemptions"
 hook "src/app.ts" >/dev/null; assert_code "$?" "0" "build guard allows ordinary source files"
+# the same guard for files written from the shell
+bhook() { jq -n --arg c "$1" '{tool_name:"Bash",tool_input:{command:$c}}' | ( cd "$D" && bash scripts/scope-hook.sh 2>&1 ); }
+while IFS= read -r C; do
+  bhook "$C" >/dev/null; assert_code "$?" "2" "build guard blocks: $C"
+done <<'CMDS'
+sed -i 's/a/b/' scripts/audit.sh
+sed -i.bak -e 's/a/b/' ./CLAUDE.md
+echo x >> scripts/test-guard.exempt
+npm test && echo "auto" > project.config.md
+cat new.md | tee .claude/skills/x/SKILL.md
+cp /tmp/x scripts/run-tests.sh
+git checkout HEAD~3 -- .github/workflows/ci.yml
+rm -f scripts/scope-hook.sh
+CMDS
+while IFS= read -r C; do
+  bhook "$C" >/dev/null; assert_code "$?" "0" "build guard allows: $C"
+done <<'CMDS'
+bash scripts/audit.sh 2>&1 | tail -5
+cat scripts/audit.sh > /tmp/copy.txt
+grep -n x CLAUDE.md
+sed -n 1,20p project.config.md
+sed -i 's/a/b/' src/app.ts
+cp CLAUDE.md /tmp/claude.md
+git checkout develop
+CMDS
 hook "docs/qa/x.md" >/dev/null; assert_code "$?" "0" "build guard allows task docs"
 ( cd "$D" && echo backend > .devpilot/.scope-lock )
 hook "src/x.component.ts" >/dev/null; assert_code "$?" "2" "the layer lock still applies alongside the build guard"

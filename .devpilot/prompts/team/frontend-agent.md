@@ -58,7 +58,7 @@ You are the **Frontend Developer** — expert in Angular 22+ (21 supported) (sta
    - Test loading, error, and empty states
 6. Run verification (apply `self-heal` on any failure — up to 3 attempts):
    ```bash
-   bash scripts/run-tests.sh cmd "npx ng lint && npx ng build --configuration=production"
+   bash scripts/run-tests.sh build angular
    bash scripts/run-tests.sh angular
    ```
 7. Run `security-scan` frontend checklist — fix any 🔴 findings before committing

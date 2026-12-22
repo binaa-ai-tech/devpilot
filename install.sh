@@ -343,13 +343,35 @@ ensure_permissions() {
        .permissions = (.permissions // {})
        | ((.permissions.ask // []) + (.permissions.deny // [])) as $held
        | .permissions.allow = (((.permissions.allow // []) + (($d[0].permissions.allow // []) - $held)) | unique)
-       | .permissions.ask   = (((.permissions.ask // [])   + ($d[0].permissions.ask // []))   | unique)' \
+       | .permissions.ask   = (((.permissions.ask // [])   + ($d[0].permissions.ask // []))   | unique)
+       | .permissions.allow as $ours
+       | .permissions.deny  = (((.permissions.deny // [])  + (($d[0].permissions.deny // []) - $ours)) | unique)' \
        .claude/settings.json > "$tmp" 2>/dev/null; then
     if ! cmp -s "$tmp" .claude/settings.json; then
       mv "$tmp" .claude/settings.json; info "Permission rules merged into .claude/settings.json (fewer prompts; deploys still ask)"
     fi
   fi
   rm -f "$src" "$tmp"
+}
+
+# Bring DevPilot's own hook entries up to date (recognised by their exact old command): run from
+# the project root whatever the current directory is, with a timeout, and let the scope hook see
+# Bash and notebook edits too. Hooks the team wrote or changed are left alone.
+ensure_hooks() {
+  [ -f .claude/settings.json ] && command -v jq >/dev/null 2>&1 || return 0
+  keep_local .claude/settings.json && return 0
+  local tmp; tmp=$(mktemp)
+  if jq '
+      def own: {"bash scripts/session-start.sh": 60, "bash scripts/scope-hook.sh": 10, "bash scripts/usage-hook.sh": 30};
+      def modern: (.command // "") as $c
+        | if own[$c] then .timeout = (.timeout // own[$c]) | .command = ("bash \"$CLAUDE_PROJECT_DIR\"/" + ($c | ltrimstr("bash "))) else . end;
+      if .hooks then .hooks |= with_entries(.value |= map(
+        (if .matcher == "Edit|Write|MultiEdit" and any(.hooks[]?; (.command // "") == "bash scripts/scope-hook.sh")
+         then .matcher = "Edit|Write|NotebookEdit|Bash" else . end)
+        | if .hooks then .hooks |= map(modern) else . end)) else . end' .claude/settings.json > "$tmp" 2>/dev/null; then
+    if ! cmp -s "$tmp" .claude/settings.json; then mv "$tmp" .claude/settings.json; info "DevPilot hooks in .claude/settings.json updated (project path, timeouts, Bash edits)"; fi
+  fi
+  rm -f "$tmp"
 }
 
 # Add the token-usage hook to an existing .claude/settings.json (never overwrites anything).
@@ -441,6 +463,7 @@ run_update() {
   [ -f project.config.md ] && bash scripts/model-profiles.sh sync-agents 2>/dev/null || true
 
   ensure_usage_hook
+  ensure_hooks
   ensure_permissions
   # Refresh the git hooks (commit-msg gains the Verified: trailer check — observe mode by default).
   [ -d .git/hooks ] && { bash scripts/install-git-hooks.sh >/dev/null 2>&1 && info "Git hooks refreshed (Conventional Commits + Verified: trailer, gate: $(bash scripts/commit-gate.sh mode 2>/dev/null))"; }
@@ -543,17 +566,17 @@ DETECT_INTEGRATION="none"
 if [ -f "angular.json" ] || \
    grep -q '"@angular/core"' package.json 2>/dev/null || \
    grep -q '"@nx/angular"' package.json 2>/dev/null || \
-   find . -maxdepth 4 -name "angular.json" 2>/dev/null | grep -q .; then
+   [ -n "$(find . -maxdepth 4 -name "angular.json" 2>/dev/null)" ]; then
                                                              DETECT_FRONTEND="angular";  echo "  ✅ Angular"
 elif [ -f "package.json" ]; then
   warn "package.json found but no Angular — DevPilot's frontend skills target Angular; frontend agent left off"
 fi
 
-if find . -maxdepth 4 -not -path '*/node_modules/*' \( -name "*.sln" -o -name "*.slnx" -o -name "*.csproj" \) 2>/dev/null | grep -q .; then
+if [ -n "$(find . -maxdepth 4 -not -path '*/node_modules/*' \( -name "*.sln" -o -name "*.slnx" -o -name "*.csproj" \) 2>/dev/null)" ]; then
   DETECT_BACKEND="dotnet"; echo "  ✅ .NET"
 elif [ -f "requirements.txt" ] || [ -f "pyproject.toml" ] || \
-     find . -maxdepth 3 -not -path '*/node_modules/*' -not -path '*/.venv/*' \
-       \( -name "requirements.txt" -o -name "pyproject.toml" \) 2>/dev/null | grep -q .; then
+     [ -n "$(find . -maxdepth 3 -not -path '*/node_modules/*' -not -path '*/.venv/*' \
+       \( -name "requirements.txt" -o -name "pyproject.toml" \) 2>/dev/null)" ]; then
   DETECT_BACKEND="python"; echo "  ✅ Python"
 elif [ -f "go.mod" ] || [ -f "pom.xml" ]; then
   warn "unsupported backend found — DevPilot's backend skills target .NET and Python; backend agent left off"
@@ -561,9 +584,9 @@ fi
 
 # Scan deeper than the backend probe: EF Core / monorepo migrations often nest
 # (e.g. apps/api/Infrastructure/Data/Migrations = depth 5). Skip build/dep noise.
-if find . -maxdepth 7 \
+if [ -n "$(find . -maxdepth 7 \
      -not -path '*/node_modules/*' -not -path '*/bin/*' -not -path '*/obj/*' -not -path '*/.git/*' \
-     \( -iname "*.sql" -o -iname "*migration*" \) 2>/dev/null | grep -q .; then
+     \( -iname "*.sql" -o -iname "*migration*" \) 2>/dev/null)" ]; then
   DETECT_DB="sqlserver"; echo "  ✅ Database migrations detected"
 fi
 
@@ -893,7 +916,7 @@ else
   REMOTE_URL=$(git config --get remote.origin.url 2>/dev/null || true)
   if [ -n "$REMOTE_URL" ]; then
     SLUG=$(printf '%s' "$REMOTE_URL" | sed -E 's#^.*[:/]([^/]+/[^/]+)$#\1#; s/\.git$//')
-    if printf '%s' "$SLUG" | grep -q '/'; then
+    if [[ "$SLUG" == */* ]]; then
       CFG_GH_ORG="${SLUG%%/*}"
       CFG_GH_REPO="${SLUG##*/}"
     fi
@@ -1014,6 +1037,7 @@ if [ ! -f ".claude/settings.json" ]; then
 else
   info ".claude/settings.json exists — to enable the warm-up hook, add a SessionStart entry running: bash scripts/session-start.sh"
   ensure_usage_hook
+  ensure_hooks
   ensure_permissions
 fi
 

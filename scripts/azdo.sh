@@ -109,7 +109,7 @@ _story_type() {
   [ -n "${AZDO_STORY_TYPE:-}" ] && { echo "$AZDO_STORY_TYPE"; return; }
   local all t; all=$(_types)
   for t in "User Story" "Product Backlog Item" "Requirement" "Issue"; do
-    printf '%s\n' "$all" | grep -qx "$t" && { echo "$t"; return; }
+    grep -qx "$t" <<< "$all" && { echo "$t"; return; }
   done
   echo "Task"
 }
@@ -150,7 +150,7 @@ case "$cmd" in
     TYPE="${1:?type}"; SUMMARY="${2:?summary}"; BODY="${3:-}"; PARENT="${4:-}"; TAGS="${5:-}"
     case "$TYPE" in
       Epic) WIT="Epic" ;;
-      Bug)  ALL=$(_types); if printf '%s\n' "$ALL" | grep -qx "Bug"; then WIT="Bug"; else WIT=$(_story_type); TAGS="bug${TAGS:+,$TAGS}"; fi ;;
+      Bug)  ALL=$(_types); if grep -qx "Bug" <<< "$ALL"; then WIT="Bug"; else WIT=$(_story_type); TAGS="bug${TAGS:+,$TAGS}"; fi ;;
       Task|Subtask) WIT="Task" ;;
       *)    WIT=$(_story_type) ;;
     esac
@@ -369,7 +369,7 @@ case "$cmd" in
 
   ci)
     TARGET="${1:?pr-id or branch}"
-    if printf '%s' "$TARGET" | grep -qE '^[0-9]+$'; then REF="refs/pull/$TARGET/merge"; else REF="refs/heads/$TARGET"; fi
+    if [[ "$TARGET" =~ ^[0-9]+$ ]]; then REF="refs/pull/$TARGET/merge"; else REF="refs/heads/$TARGET"; fi
     B=$(_az GET "$RP/_apis/build/builds?branchName=$(dp_urlenc "$REF")&\$top=1&queryOrder=queueTimeDescending&$V" | jq '.value[0] // empty')
     [ -n "$B" ] || { echo "CI=none"; exit 0; }
     echo "$B" | jq -r '"CI=\(.status)", "RESULT=\(.result // "pending")", "BUILD_ID=\(.id)", "URL=\(._links.web.href)"'
