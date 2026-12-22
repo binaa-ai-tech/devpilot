@@ -1,3 +1,7 @@
+---
+description: "Take a PR to merged: apply review comments, get CI green within bounded attempts, merge per the auto-merge gates, close the items."
+argument-hint: "[PR number or URL]"
+---
 # /dp-pr — Tech Lead: take a PR to merged (review comments + CI green + merge + close)
 
 Input: **$ARGUMENTS** — a PR number/URL, or empty = the most recent open DevPilot PR into

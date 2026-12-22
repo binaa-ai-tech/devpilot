@@ -102,7 +102,7 @@ for T in power standard lite; do
   if [ -z "$M" ]; then
     warn "coding_models.claude.$T is empty — set it: /dp-setup models <profile>"; CL_BAD=1
   elif ! grep -qE '^claude-(opus|sonnet|haiku|fable|mythos)-[0-9a-z.-]+$' <<< "$M"; then
-    warn "coding_models.claude.$T='$M' doesn't look like a Claude model id — typo? (e.g. claude-sonnet-5-5)"; CL_BAD=1
+    warn "coding_models.claude.$T='$M' doesn't look like a Claude model id — typo? (e.g. claude-sonnet-5-6)"; CL_BAD=1
   fi
 done
 [ "$CL_BAD" = 0 ] && ok "claude model tiers look valid"
@@ -120,7 +120,7 @@ done
 [ "$DRIFT" = 0 ] && ok "agent frontmatter matches config (models.*.tier1)"
 
 # Retired model ids still pinned (--update never rewrites project.config.md, so they linger)
-RETIRED_RE='claude-(3[-.][0-9a-z.-]*|(opus|sonnet|haiku)-[1-4]([-.][0-9a-z.-]*)?|sonnet-5)'
+RETIRED_RE='claude-(3[-.][0-9a-z.-]*|(opus|sonnet|haiku)-[1-4]([-.][0-9a-z.-]*)?)'
 OLD_IDS=$( { for T in power standard lite; do cfg_deep coding_models claude "$T"; done
              grep -A30 '^models:' project.config.md 2>/dev/null | sed -n 's/.*tier1:[[:space:]]*//p' | sed 's/#.*//' | tr -d '"'
              grep -h '^model:' .claude/agents/team-*.md 2>/dev/null | awk '{print $2}'; } \

@@ -1,3 +1,7 @@
+---
+description: "Plan a requirement into tracker items: dedup against the tracker, then an Epic and Stories with testable acceptance criteria. No code."
+argument-hint: "<requirement | KEY>"
+---
 # /dp-plan — Plan a requirement into tracker items (no code)
 
 Input: **$ARGUMENTS** — a feature, issue, task, requirement, or enhancement, as text

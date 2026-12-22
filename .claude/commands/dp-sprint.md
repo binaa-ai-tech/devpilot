@@ -1,3 +1,7 @@
+---
+description: "Group READY Stories into sprints and recommend the run order."
+argument-hint: "[theme or keys]"
+---
 # /dp-sprint — Organize the backlog into sprints
 
 Input: **$ARGUMENTS** — optional. Empty = organize all unplanned Stories. You may pass

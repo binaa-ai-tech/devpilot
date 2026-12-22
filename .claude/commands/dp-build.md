@@ -1,3 +1,7 @@
+---
+description: "Build a sprint: Angular + .NET / Python agents implement it, tests and independent review run, and one versioned PR merges into develop."
+argument-hint: "[sprint-id-or-name]"
+---
 # /dp-build — Build a sprint → versioned PR → merged into develop → items closed
 
 Input: **$ARGUMENTS** — a sprint id or name (from `/dp-sprint`). Empty = the "run first" sprint in
@@ -17,7 +21,8 @@ BUMP=$(awk '/^versioning:/{f=1;next} f&&/^[^[:space:]#]/{f=0} f&&/bump:/{print $
 eval "$(bash scripts/resolve-model.sh suggest "<sprint name + story summaries>")"   # COMPLEXITY, TIER, MODEL
 ```
 Agents run on their role model (`.claude/agents/*.md`); when `TIER=power`, spawn the
-implementation agents with `model: "opus"`.
+implementation agents with `model: "opus"`; when `TIER=lite`, with `model: "haiku"` (if one fails twice, finish
+on the role model). Reviewers keep their own model either way.
 
 ---
 

@@ -9,7 +9,8 @@
 #
 # Fast and non-blocking by design. Wire it up in .claude/settings.json:
 #   "hooks": { "SessionStart": [ { "hooks": [
-#     { "type": "command", "command": "bash scripts/session-start.sh" } ] } ] }
+#     { "type": "command", "timeout": 60,
+#       "command": "bash \"$CLAUDE_PROJECT_DIR\"/scripts/session-start.sh" } ] } ] }
 # =============================================================================
 set -uo pipefail
 

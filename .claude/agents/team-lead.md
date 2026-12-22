@@ -1,6 +1,6 @@
 ---
 name: team-lead
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 description: Team Lead — writes implementation plans and ADRs, and runs the review gate with independent review-* agents. /dp-build, /dp-deliver and /dp-pr follow its prompts; spawn it for a stand-alone plan or review.
 skills:
   - core-rules

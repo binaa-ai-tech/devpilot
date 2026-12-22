@@ -1,3 +1,7 @@
+---
+description: "Design and review a spec with Elephant-Goldfish: zero-context reviewers must understand it before any code."
+argument-hint: "<KEY | slug | brainstorm | draft | review | resolve | lite | bootstrap | drift-report>"
+---
 # /dp-spec — Design and review specs with Elephant-Goldfish (no code)
 
 Input: **$ARGUMENTS** — one of:

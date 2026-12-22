@@ -1,3 +1,8 @@
+---
+description: "Emergency production fix from the deployed tag: SIT, a quick UAT check, PRD, merge back, postmortem."
+argument-hint: "[KEY] <slug> [version]"
+disable-model-invocation: true
+---
 # /dp-hotfix — Emergency production fix
 
 Task + version: **$ARGUMENTS**

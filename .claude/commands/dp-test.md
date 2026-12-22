@@ -1,3 +1,7 @@
+---
+description: "Design test cases from acceptance criteria, write unit, integration and Playwright tests, and run them."
+argument-hint: "[ui | perf] [story | PR | diff]"
+---
 # /dp-test — Design test cases, write the tests, run them
 
 Input: **$ARGUMENTS** — a Story key/slug, a PR number, `diff` (current branch vs

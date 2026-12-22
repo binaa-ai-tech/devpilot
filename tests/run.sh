@@ -306,16 +306,16 @@ unset FAKE_LOG; rm -rf "$D" "$FK"
 
 echo "== usage-hook.sh + metrics (cost per delivery) =="
 D=$(sandbox); TR="$D/t.jsonl"; mkdir -p "$D/t/subagents"
-for _ in 1 2 3; do echo '{"type":"assistant","message":{"id":"m1","model":"claude-sonnet-5-5","usage":{"input_tokens":100,"output_tokens":1000000,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}' >> "$TR"; done
+for _ in 1 2 3; do echo '{"type":"assistant","message":{"id":"m1","model":"claude-sonnet-5-6","usage":{"input_tokens":100,"output_tokens":1000000,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}' >> "$TR"; done
 echo '{"type":"user","message":{"content":"hi"}}' >> "$TR"
 echo '{"type":"assistant","message":{"id":"s1","model":"claude-haiku-5-5","usage":{"input_tokens":5,"output_tokens":7}}}' > "$D/t/subagents/agent-1.jsonl"
 ( cd "$D" && git commit -q --allow-empty -m base && git checkout -q -b feature/ado-345-csv \
   && printf '{"session_id":"s-1","transcript_path":"%s","hook_event_name":"SessionEnd","cwd":"%s"}' "$TR" "$D" | bash scripts/usage-hook.sh )
 U="$D/.devpilot/logs/usage/s-1.json"
 assert_eq "$(jq -r .key "$U" 2>/dev/null)" "ADO-345" "usage attributed to the branch's work item"
-assert_eq "$(jq -r '.models[] | select(.model=="claude-sonnet-5-5") | .output' "$U" 2>/dev/null)" "1000000" "a message repeated in the transcript is counted once"
+assert_eq "$(jq -r '.models[] | select(.model=="claude-sonnet-5-6") | .output' "$U" 2>/dev/null)" "1000000" "a message repeated in the transcript is counted once"
 assert_eq "$(jq -r '.models[] | select(.model|startswith("claude-haiku")) | .output' "$U" 2>/dev/null)" "7" "subagent usage included"
-printf 'pricing:\n  claude-sonnet-5-5: "3/15"\n' >> "$D/project.config.md"
+printf 'pricing:\n  claude-sonnet-5-6: "3/15"\n' >> "$D/project.config.md"
 assert_contains "$(cd "$D" && bash scripts/metrics.sh usage)" '$15.00' "metrics prices output tokens per model"
 assert_contains "$(cat "$REPO/.claude/settings.json")" "usage-hook.sh" "usage hook registered (Stop + SessionEnd)"
 rm -rf "$D"
@@ -741,19 +741,19 @@ cp "$D/project.config.md" "$D/project.config.md.orig"
 cat >> "$D/project.config.md" <<'EOF'
 coding_models:
   claude:
-    power:    "claude-opus-5-5"
+    power:    "claude-opus-5-6"
     standard: "claude-sonnet-5"
     lite:     "claude-haiku-4-5-20251001"
 models:
   ba:
     tier1: claude-haiku-4-5-20251001
   team_lead:
-    tier1: claude-sonnet-5-5
+    tier1: claude-sonnet-5-6
 EOF
 OUT=$( cd "$D" && bash scripts/doctor.sh 2>&1 )
-assert_contains "$OUT" "retired model id(s) still configured: claude-haiku-4-5-20251001 claude-sonnet-5 " "doctor flags retired model ids pinned in the config"
+assert_contains "$OUT" "retired model id(s) still configured: claude-haiku-4-5-20251001 —" "doctor flags retired model ids, and only those (claude-sonnet-5 still runs)"
 assert_contains "$OUT" "/dp-setup models" "the retired-model warning says how to fix it"
-sed -i.bak -e 's/"claude-sonnet-5"/"claude-sonnet-5-5"/' -e 's/claude-haiku-4-5-20251001/claude-haiku-5-5/g' "$D/project.config.md" && rm -f "$D/project.config.md.bak"
+sed -i.bak -e 's/"claude-sonnet-5"/"claude-sonnet-5-6"/' -e 's/claude-haiku-4-5-20251001/claude-haiku-5-5/g' "$D/project.config.md" && rm -f "$D/project.config.md.bak"
 OUT=$( cd "$D" && bash scripts/doctor.sh 2>&1 )
 assert_eq "$(printf '%s\n' "$OUT" | grep -c 'still configured')" "0" "doctor is quiet on current model ids"
 assert_contains "$OUT" "no retired model ids configured" "doctor confirms the model ids are current"
@@ -811,6 +811,13 @@ assert_contains "$SG" "MODEL=claude-sonnet-test" "standard tier → standard mod
 assert_contains "$( cd "$D" && bash scripts/resolve-model.sh tier lite )" "MODEL=claude-haiku-test" "tier lookup reads coding_models.claude"
 eval "$( cd "$D" && bash scripts/resolve-model.sh suggest "add a button" )"
 assert_eq "$TIER" "standard" "suggest output is eval-safe"
+tier_of() { ( cd "$D" && bash scripts/resolve-model.sh suggest "$1" ) | sed -n 's/^TIER=//p'; }
+assert_eq "$(tier_of "fix a typo in the orders page title")" "lite" "a mechanical change → lite tier"
+assert_eq "$(tier_of "rename the Save button label to Submit")" "lite" "a label change → lite tier"
+assert_eq "$(tier_of "fix the wording of the payment error")" "standard" "never lite when money is involved"
+assert_eq "$(tier_of "rename the customer column")" "standard" "never lite when the database is involved"
+assert_eq "$(tier_of "update the login label")" "standard" "never lite around sign-in"
+assert_eq "$(tier_of "add CSV export to the orders page")" "standard" "a normal feature stays on standard"
 rm -rf "$D"
 
 echo "== process-logging policy (core-rules #11) =="
@@ -828,10 +835,10 @@ done
 echo "== model-profiles.sh =="
 MP="$REPO/scripts/model-profiles.sh"
 # claude profile → tier mapping
-assert_contains "$(bash "$MP" claude-map auto)"     "POWER=claude-opus-5-5"   "claude auto uses Opus for power"
-assert_contains "$(bash "$MP" claude-map balanced)" "POWER=claude-sonnet-5-5" "claude balanced caps power at Sonnet"
+assert_contains "$(bash "$MP" claude-map auto)"     "POWER=claude-opus-5-6"   "claude auto uses Opus for power"
+assert_contains "$(bash "$MP" claude-map balanced)" "POWER=claude-sonnet-5-6" "claude balanced caps power at Sonnet"
 assert_contains "$(bash "$MP" claude-map save)"     "STANDARD=claude-haiku-5-5" "claude save defaults standard to Haiku"
-assert_contains "$(bash "$MP" claude-map auto)"     "BA=claude-sonnet-5-5"     "claude auto runs the BA (spec author) on Sonnet"
+assert_contains "$(bash "$MP" claude-map auto)"     "BA=claude-sonnet-5-6"     "claude auto runs the BA (spec author) on Sonnet"
 assert_contains "$(bash "$MP" claude-map save)"     "BA=claude-haiku-5-5"      "claude save keeps the BA on Haiku"
 assert_code "$(bash "$MP" claude-map bogus >/dev/null 2>&1; echo $?)" "1" "claude-map rejects an unknown profile"
 # non-Claude engines are gone
@@ -857,7 +864,7 @@ assert_contains "$(grep '^model:' "$D/.claude/agents/team-ba.md")" "test-model-x
 assert_eq "$(grep -c '"test-model-x"' "$D/project.config.md")" "3" "single sets all three claude tiers"
 ( cd "$D" && bash scripts/model-profiles.sh apply claude save >/dev/null 2>&1 )   # back to a profile
 # sync-agents re-applies frontmatter from project.config.md (the --update repair path)
-( cd "$D" && sed -i.bak 's/^model: .*/model: claude-sonnet-5-5/' .claude/agents/team-lead.md && rm -f .claude/agents/team-lead.md.bak && bash scripts/model-profiles.sh sync-agents >/dev/null 2>&1 )
+( cd "$D" && sed -i.bak 's/^model: .*/model: claude-sonnet-5-6/' .claude/agents/team-lead.md && rm -f .claude/agents/team-lead.md.bak && bash scripts/model-profiles.sh sync-agents >/dev/null 2>&1 )
 assert_contains "$(grep '^model:' "$D/.claude/agents/team-lead.md")" "claude-haiku-5-5" "sync-agents restores frontmatter from config"
 # switching profile keeps a single coding_profile line
 ( cd "$D" && bash scripts/model-profiles.sh apply balanced >/dev/null 2>&1 )
@@ -1088,6 +1095,33 @@ assert_eq "${BROKEN:-none}" "none" "egm: every relative link in the vendored fil
 for d in "$EGM"/skills/*/; do n=$(basename "$d"); case "$n" in egm-review-loop) continue ;; esac
   assert_contains "$(cat "$REPO/.claude/commands/dp-spec.md")" "\`$n\`" "/dp-spec offers $n"; done
 
+echo "== platform: command headers, workflow permissions, action versions =="
+for C in "$REPO"/.claude/commands/*.md; do
+  n=$(basename "$C" .md); H=$(awk 'NR==1 && $0!="---"{exit} NR>1 && $0=="---"{exit} NR>1' "$C")
+  assert_contains "$H" 'description: "' "/$n has a description header"
+  assert_contains "$H" 'argument-hint: "' "/$n shows its arguments"
+  case "$n" in
+    dp-release|dp-hotfix) assert_contains "$H" "disable-model-invocation: true" "/$n starts only when a person types it" ;;
+    *) assert_eq "$(grep -c 'disable-model-invocation' <<< "$H")" "0" "/$n can be started by the team" ;;
+  esac
+done
+assert_contains "$(cat "$REPO/.claude/commands/dp-deliver.md")" "read \`.claude/commands/dp-release.md\`" "/dp-deliver --to sit does not need to invoke /dp-release"
+D=$(sandbox); mkdir -p "$D/web" "$D/api"; printf '{}' > "$D/web/angular.json"; touch "$D/web/package.json" "$D/Shop.sln"
+printf '<Project Sdk="Microsoft.NET.Sdk.Web"/>' > "$D/api/Api.csproj"
+( cd "$D" && bash scripts/generate-ci.sh --force >/dev/null 2>&1 )
+for F in devpilot-ci devpilot-cd; do
+  assert_contains "$(grep -A1 '^permissions:' "$D/.github/workflows/$F.yml" 2>/dev/null)" "contents: read" "$F: the token is read-only"
+done
+for W in "$D"/.github/workflows/*.yml "$REPO"/.github/workflows/*.yml; do
+  assert_contains "$(cat "$W")" "permissions:" "$(basename "$W") limits its token"
+  assert_eq "$(grep -oE 'actions/[a-z-]+@v[0-9]+' "$W" | grep -vxE 'actions/(checkout@v7|setup-node@v7|setup-dotnet@v6|setup-python@v7|cache@v6|upload-artifact@v7|download-artifact@v8)' | tr '\n' ' ')" "" "$(basename "$W") uses the current action versions"
+done
+assert_contains "$(cat "$D/.github/workflows/devpilot-ci.yml")" "--logger" "VSTest: CI writes .trx results"
+echo '{ "test": { "runner": "Microsoft.Testing.Platform" } }' > "$D/global.json"
+( cd "$D" && bash scripts/generate-ci.sh --force >/dev/null 2>&1 )
+assert_eq "$(grep -c -- '--logger' "$D/.github/workflows/devpilot-ci.yml")" "0" "Microsoft.Testing.Platform: no --logger (it would fail the run)"
+rm -rf "$D"
+
 echo "== guidance: current standards, one answer per question =="
 GUIDE=$(find "$REPO/.claude" "$REPO/.devpilot" "$REPO/docs/setup-guide.md" "$REPO/README.md" "$REPO/CLAUDE.md" -name '*.md' -not -path '*/egm/*' -not -name 'egm-*')
 found() { local f; while IFS= read -r f; do grep -HnE "$1" "$f"; done <<< "$GUIDE" | sed "s#$REPO/##" | cut -d: -f1,2 | tr '\n' ' '; }
@@ -1247,7 +1281,7 @@ assert_contains "$(grep -A6 '^agents:' "$D/project.config.md")" "backend:      {
 [ -f "$D/.devpilot/rules/python.md" ] && ok "rules/python.md installed" || no "rules/python.md installed"
 # generate-ci.sh emits Python steps for both hosts.
 ( cd "$D" && bash scripts/generate-ci.sh --force --github >/dev/null 2>&1 )
-assert_contains "$(cat "$D/.github/workflows/devpilot-ci.yml" 2>/dev/null)" "actions/setup-python@v5" "GitHub CI sets up Python"
+assert_contains "$(cat "$D/.github/workflows/devpilot-ci.yml" 2>/dev/null)" "actions/setup-python@v7" "GitHub CI sets up Python"
 assert_contains "$(cat "$D/.github/workflows/devpilot-ci.yml" 2>/dev/null)" "run-tests.sh python" "GitHub CI runs pytest through run-tests.sh"
 assert_contains "$(cat "$D/.github/workflows/devpilot-ci.yml" 2>/dev/null)" "          pip install -r requirements.txt
 " "GitHub CI installs requirements.txt exactly once"
@@ -1295,7 +1329,7 @@ for BE in dotnet python; do
     && if [ "$BE" = dotnet ]; then mkdir api && printf '<Project Sdk="Microsoft.NET.Sdk.Web"/>' > api/Api.csproj; else echo fastapi > requirements.txt; fi \
     && DEVPILOT_LOCAL="$REPO" bash "$REPO/install.sh" --defaults >/dev/null 2>&1 < /dev/null \
     && bash scripts/generate-ci.sh --force --github >/dev/null 2>&1 )
-  [ "$BE" = dotnet ] && PAT='actions/cache@v4' || PAT='cache: pip'
+  [ "$BE" = dotnet ] && PAT='actions/cache@v6' || PAT='cache: pip'
   [ "$(cat "$D"/.github/workflows/devpilot-c[id].yml | grep -c "$PAT")" -gt 0 ] && ok "GitHub-hosted runner keeps the $BE dependency cache" || no "GitHub-hosted runner keeps the $BE dependency cache"
   assert_eq "$(cat "$D"/.github/workflows/devpilot-c[id].yml | grep -c "if: runner.os")" "0" "GitHub-hosted runner ($BE): setup steps are unconditional"
   ( cd "$D" && sed -i.bak 's/^  runs_on: ubuntu-latest/  runs_on: acme-mac/' project.config.md && rm -f project.config.md.bak \

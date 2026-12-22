@@ -636,7 +636,7 @@ fi
 section "STEP 4/6 · Claude model assignment"
 
 # NOTE: profile mappings mirror scripts/model-profiles.sh — keep them in sync.
-CL_OPUS="claude-opus-5-5"; CL_SONNET="claude-sonnet-5-5"; CL_HAIKU="claude-haiku-5-5"
+CL_OPUS="claude-opus-5-6"; CL_SONNET="claude-sonnet-5-6"; CL_HAIKU="claude-haiku-5-5"
 
 CL_POWER="$CL_OPUS"; CL_STANDARD="$CL_SONNET"; CL_LITE="$CL_HAIKU"
 CODING_PROFILE="auto"
@@ -1152,8 +1152,8 @@ versioning:
 
 ## Pricing — optional: USD per million tokens "input/output" → cost per delivery in /dp-status metrics
 pricing:
-  claude-opus-5-5: ""
-  claude-sonnet-5-5: ""
+  claude-opus-5-6: ""
+  claude-sonnet-5-6: ""
   claude-haiku-5-5: ""
 
 ## CI runner — label for the generated GitHub workflows' runs-on

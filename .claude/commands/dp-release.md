@@ -1,3 +1,8 @@
+---
+description: "Promote a release DEV → SIT → UAT → PRD, or roll production back. PRD always needs a human approval."
+argument-hint: "<sit | uat | prd | rollback> [version]"
+disable-model-invocation: true
+---
 # /dp-release — DevOps: promote DEV → SIT → UAT → PRD, or roll back
 
 Usage: **/dp-release <stage> [version]**

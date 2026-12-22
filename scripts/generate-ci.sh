@@ -59,7 +59,7 @@ case "$RUNS_ON" in ubuntu-*|windows-*|macos-*)
   NODE_CACHE=$'\n          cache: npm\n          cache-dependency-path: '"$NG_DIR/package-lock.json"
   PIP_CACHE=$'\n          cache: pip'
   NUGET_CACHE='
-      - uses: actions/cache@v4   # NuGet packages, keyed on the project files
+      - uses: actions/cache@v6   # NuGet packages, keyed on the project files
         with:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ hashFiles('"'**/*.csproj', '**/packages.lock.json', '**/Directory.Packages.props'"') }}
@@ -101,6 +101,12 @@ if [ "$DOTNET" = 1 ]; then
   [ -n "$F" ] && SLN_DIR=$(dirname "$F" | sed 's#^\./##')
   [ -z "$SLN_DIR" ] && SLN_DIR="."
 fi
+# .trx results for the test tab. Only VSTest has --logger: Microsoft.Testing.Platform (picked in
+# global.json) fails with exit code 5 on an option it does not know.
+DOTNET_LOGGER=' --logger "trx;LogFileName=results.trx"'
+for F in "$SLN_DIR/global.json" global.json; do
+  [ -f "$F" ] && jq -e '.test.runner == "Microsoft.Testing.Platform"' "$F" >/dev/null 2>&1 && DOTNET_LOGGER=""
+done
 PYTHON=0; [ "$BE" = "python" ] && PYTHON=1
 
 # Python service: the directory holding requirements.txt / pyproject.toml (repo root first).
@@ -188,19 +194,22 @@ concurrency:
   group: devpilot-ci-\${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read   # the token can read the code, nothing else
+
 jobs:
   devpilot-ci:
     name: devpilot-ci
     runs-on: $RUNS_ON
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0   # test-guard diffs against the target branch
 YML
 if [ -n "$NG_DIR" ]; then cat <<YML
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: $NODE_VER$NODE_CACHE
       - name: npm ci (Angular)
@@ -218,7 +227,7 @@ YML
 fi
 if [ "$DOTNET" = 1 ]; then cat <<YML
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: $DOTNET_SDK$NUGET_CACHE
       - name: build (.NET)
@@ -228,13 +237,13 @@ $(hook_file before-dotnet-tests.github.yml)
       - name: tests (.NET · xUnit + Testcontainers SQL Server)
         working-directory: $SLN_DIR
 $(dotnet_test_env "        ")
-        run: dotnet test --configuration Release --no-build --logger "trx;LogFileName=results.trx"
+        run: dotnet test --configuration Release --no-build$DOTNET_LOGGER
 $(hook_file after-dotnet-tests.github.yml)
 YML
 fi
 if [ "$PYTHON" = 1 ]; then cat <<YML
 
-      - uses: actions/setup-python@v5$PY_IF
+      - uses: actions/setup-python@v7$PY_IF
         with:
           python-version: "$PY_VER"$PIP_CACHE$PY_VENV
       - name: pip install (Python)
@@ -286,7 +295,7 @@ cat <<'YML'
 
       - name: keep logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: devpilot-logs
           path: .devpilot/logs/
@@ -343,7 +352,7 @@ if [ "$DOTNET" = 1 ]; then cat <<YML
         workingDirectory: $SLN_DIR
         displayName: build (.NET)
 $(hook_file before-dotnet-tests.azure.yml)
-      - script: dotnet test --configuration Release --no-build --logger "trx;LogFileName=results.trx"
+      - script: dotnet test --configuration Release --no-build$DOTNET_LOGGER
         workingDirectory: $SLN_DIR
 $(dotnet_test_env "        ")
         displayName: tests (.NET · xUnit + Testcontainers SQL Server)
@@ -467,30 +476,33 @@ concurrency:
   group: devpilot-cd-\${{ github.ref }}
   cancel-in-progress: false   # never cancel a deployment half-way
 
+permissions:
+  contents: read   # deployments use the environment's secrets, not this token
+
 jobs:
   build:
     runs-on: $RUNS_ON
     outputs:
       version: \${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0   # tags: db-package.sh diffs migrations against the previous release
       - id: version
         run: echo "version=\$(bash scripts/version.sh current)" >> "\$GITHUB_OUTPUT"
 YML
 [ -n "$NG_DIR" ] && cat <<YML
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: $NODE_VER$NODE_CACHE
 YML
 [ "$DOTNET" = 1 ] && cat <<YML
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: $DOTNET_SDK$NUGET_CACHE
 YML
 [ "$PYTHON" = 1 ] && cat <<YML
-      - uses: actions/setup-python@v5$PY_IF
+      - uses: actions/setup-python@v7$PY_IF
         with:
           python-version: "$PY_VER"$PY_VENV
 YML
@@ -498,7 +510,7 @@ cat <<YML
       - name: build once (web + api + db script)
         run: |
 $(cd_build_script | sed 's/^/          /')
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: app
           path: out/
@@ -533,8 +545,8 @@ cat <<YML
       name: $e
       url: \${{ vars.FRONTEND_URL }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: app
           path: out/
