@@ -27,7 +27,7 @@ A handoff with a failing DoD item is a defect.
 
 ### Security (always run `security-scan`)
 - [ ] Security scan checklist completed
-- [ ] Zero 🔴 CRITICAL security issues
+- [ ] Zero open 🔴 security findings
 
 ---
 
@@ -95,6 +95,6 @@ All universal items, plus:
 - [ ] Architecture guardrails checked across entire diff (from `architecture-guard`)
 - [ ] Security scan run across entire diff (from `security-scan`)
 - [ ] `bash scripts/verify.sh gate <KEY>` passes for every Story (`verify-change`)
-- [ ] Review report written with APPROVED / BLOCKED rating
-- [ ] PR body is the review report
-- [ ] Zero open blockers from QA or review
+- [ ] Reviewed by independent `review-*` agents, not by the session that built it (`review-checklist`)
+- [ ] Review report rated APPROVED and linked in the PR body; `bash scripts/review.sh gate <report>` passes
+- [ ] Zero open 🔴 from the review, QA verdict PASS

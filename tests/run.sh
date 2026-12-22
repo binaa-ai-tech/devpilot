@@ -979,7 +979,8 @@ for ref in $(grep -rhoE '\.claude/skills/[a-z0-9-]+/SKILL\.md' "$REPO/.claude" "
   [ -f "$REPO/$ref" ] || MISSING="$MISSING $ref"
 done
 assert_eq "${MISSING:-none}" "none" "no dangling skill references"
-OLDREF=$(grep -rlE '\.devpilot/skills|[a-z-]+-(dev|testing|guard|rules|ops|heal|scan|merge|contract|sqlserver|api|design|strategy|playwright|slicing|ready|done)\.md' "$REPO/.claude" "$REPO/.devpilot" "$REPO/scripts" "$REPO/CLAUDE.md" "$REPO/docs" 2>/dev/null | grep -v '/\.devpilot/egm/' | tr '\n' ' ')
+OLDREF=$(grep -rlE '\.devpilot/skills|[a-z-]+-(dev|testing|guard|rules|ops|heal|scan|merge|contract|sqlserver|api|design|strategy|playwright|slicing|ready|done)\.md' "$REPO/.claude" "$REPO/.devpilot" "$REPO/scripts" "$REPO/CLAUDE.md" "$REPO/docs" 2>/dev/null | grep -vE '/\.devpilot/egm/|/agents/review-' | tr '\n' ' ')
+# (review-* agents name the rule copies in their packet: rules/security-scan.md.)
 # (README.md is exempt: its upgrade notes name the old layout on purpose.)
 assert_eq "${OLDREF:-none}" "none" "no references to the old .devpilot/skills/*.md layout"
 # Installer list == skills on disk; every skill is a valid native Claude Code skill.
@@ -1006,6 +1007,10 @@ for A in "$REPO"/.claude/agents/*.md; do
       assert_contains "$FM" "omitClaudeMd: true" "$(basename "$A"): Goldfish reviewer omits CLAUDE.md"
       assert_eq "$(grep -cE '^tools:.*(Write|Edit|Bash)' <<<"$FM")" "0" "$(basename "$A"): Goldfish reviewer cannot write or run commands"
       assert_eq "$(grep -c 'CLAUDE_PLUGIN_ROOT' "$A")" "0" "$(basename "$A"): plugin paths rewritten to .devpilot/egm" ;;
+    review-*) # Goldfish code reviewers: same isolation as the spec reviewers
+      assert_contains "$FM" "omitClaudeMd: true" "$(basename "$A"): Goldfish reviewer omits CLAUDE.md"
+      assert_eq "$(grep -E '^tools:' <<<"$FM")" "tools: [Read, Grep, Glob]" "$(basename "$A"): reviewer is read-only"
+      assert_contains "$(cat "$REPO/install.sh")" "$(basename "$A")" "$(basename "$A"): shipped by the installer" ;;
     *) assert_contains "$FM" "  - core-rules" "$(basename "$A"): preloads core-rules" ;;
   esac
 done
@@ -1633,7 +1638,7 @@ for W in "R-01: no trigger" "R-02: no Check" "R-03: no Origin" "R-03: duplicate 
 assert_code "$(cd "$D" && bash scripts/reliability.sh match >/dev/null 2>&1; echo $?)" "2" "no checklist anywhere → rc 2"
 rm -rf "$D"
 RC_TXT=$(cat "$REPO/.claude/skills/review-checklist/SKILL.md")
-for W in "🔴 **Important**" "🟢 **Nit**" "🟣 **Pre-existing**" "states why in one line" "reliability.sh match"; do
+for W in "🔴 **Important**" "🟡 **Nit**" "🟣 **Pre-existing**" "states why in one line" "reliability.sh match"; do
   assert_contains "$RC_TXT" "$W" "review-checklist: $W"
 done
 assert_eq "$(grep -c 'SHOULD\|BLOCKER' "$REPO/.claude/skills/review-checklist/SKILL.md")" "0" "review-checklist no longer uses the old BLOCKER/SHOULD tags"
@@ -1744,6 +1749,62 @@ assert_contains "$(tail -5 "$REPO/tests/run.sh")" "commit-gate.sh mark tests" "D
 assert_contains "$(cat "$REPO/project.config.md")" "commit_gate: enforce" "DevPilot's own repo enforces the commit gate"
 assert_contains "$(cat "$REPO/.github/workflows/ci.yml")" "Verified trailers (report only)" "CI reports PR commits without a Verified: trailer"
 
+echo "== review.sh — independent code review =="
+D=$(sandbox)
+( cd "$D" && mkdir -p .claude/skills/review-checklist .devpilot/rules src docs/requirements docs/reviews && printf 'base rule\n' > .claude/skills/review-checklist/SKILL.md \
+  && echo ng > .devpilot/rules/angular.md && echo py > .devpilot/rules/python.md && echo ours > REVIEW.md && echo 1.0.0 > VERSION && echo a > src/list.ts && printf '.devpilot/logs/\n' > .gitignore \
+  && git add -A && git commit -qm base && git branch -M develop && git checkout -qb feature/r1 && echo b >> src/list.ts && echo '{}' > package-lock.json && echo spec > docs/requirements/r1.md && git add -A && git commit -qm "feat: list" )
+rv() { ( cd "$D" && bash scripts/review.sh "$@" 2>&1 ); }
+OUT=$(rv packet r1 --spec docs/requirements/r1.md); assert_code "$?" "0" "review packet is built"
+assert_contains "$OUT" "TIER=single" "a small, ordinary change gets one reviewer"
+PK="$D/.devpilot/logs/review/r1"
+assert_contains "$(cat "$PK/diff.patch")" "+b" "packet carries the diff"
+assert_eq "$(grep -c package-lock "$PK/diff.patch")" "0" "lockfiles are left out of the diff"
+assert_contains "$(cat "$PK/PACKET.md")" "package-lock.json" "…and listed, not hidden"
+assert_eq "$(cat "$PK/rules/REVIEW.md")" "ours" "packet carries REVIEW.md"
+assert_eq "$([ -f "$PK/rules/rules-angular.md" ] && [ ! -f "$PK/rules/rules-python.md" ] && echo ok)" "ok" "only the rules of the touched stack"
+assert_eq "$(ls "$PK/spec")" "docs-requirements-r1.md" "packet carries the spec"
+( cd "$D" && echo c >> src/list.ts ); rv packet r1 >/dev/null; assert_code "$?" "2" "packet refuses uncommitted source"
+( cd "$D" && git checkout -q src/list.ts && mkdir -p src/auth && echo x > src/auth/guard.ts && git add -A && git commit -qm "feat: guard" )
+assert_contains "$(rv packet r1)" "TIER=full" "a sensitive path gets the full review"
+( cd "$D" && git reset -q --hard HEAD~1 && printf 'x.innerHTML = name;\n' >> src/list.ts && git commit -qam "feat: html" )
+assert_contains "$(rv packet r1)" "sensitive code: innerHTML" "sensitive code gets the full review"
+( cd "$D" && git reset -q --hard HEAD~1 && i=0; while [ $i -lt 200 ]; do echo "l$i"; i=$((i+1)); done >> "$D/src/list.ts"; cd "$D" && git commit -qam "feat: long" )
+assert_contains "$(rv packet r1)" "TIER=full" "a long diff gets the full review"
+( cd "$D" && git reset -q --hard HEAD~1 && echo "weaker" > .claude/skills/review-checklist/SKILL.md && git commit -qam "chore: rule" )
+OUT=$(rv packet r1); assert_contains "$OUT" "TIER=full" "editing a check gets the full review"
+assert_eq "$(cat "$PK/rules/review-checklist.md")" "base rule" "reviewers get the base branch's rule, not the edited one"
+( cd "$D" && git reset -q --hard HEAD~1 ); rv packet ../x >/dev/null; assert_code "$?" "2" "packet refuses a slug that leaves its folder"
+rv packet r1 --base nosuch >/dev/null; assert_code "$?" "2" "packet needs a base branch"
+# gate: an approval of exactly this code
+SHA=$(git -C "$D" rev-parse HEAD)
+report() { printf '**Rating:** %s\n**Reviewed commit:** %s\n\n%b' "$1" "$2" "${3:-None.\\n}" > "$D/docs/reviews/r1.md"; }
+rv gate docs/reviews/none.md >/dev/null; assert_code "$?" "1" "gate: no report → red"
+report "APPROVED / CHANGES REQUESTED" "$SHA"; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: the unfilled template is not an approval"
+report "CHANGES REQUESTED" "$SHA"; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: changes requested → red"
+report "APPROVED" "<COMMIT>"; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: no reviewed commit → red"
+report "APPROVED" "$SHA" '| 🔴 Important | `a:1` | bug | why | open |\n'; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: APPROVED with an open 🔴 → red"
+report "APPROVED" "$SHA" '| 🔴 Important | `a:1` | must be fixed in v2 | why | open |\n'; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: only the Status column closes a 🔴"
+report "APPROVED" "$SHA" '| 🔴 Important | `a:1` | bug | why | fixed in abc1234 |\n| 🟡 Nit | `a:2` | x | y | optional |\n'
+OUT=$(rv gate docs/reviews/r1.md); assert_code "$?" "0" "gate: approved, 🔴 fixed → green"
+( cd "$D" && echo 1.1.0 > VERSION && git add -A && git commit -qm "chore(release): bump" ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "0" "gate: a version bump and documents keep the approval"
+( cd "$D" && echo late > src/late.ts ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: uncommitted source was never reviewed"
+( cd "$D" && git add -A && git commit -qm "feat: late" ); OUT=$(rv gate docs/reviews/r1.md); assert_code "$?" "1" "gate: source changed after the review → red"
+assert_contains "$OUT" "src/late.ts" "gate names the unreviewed file"
+( cd "$D" && git reset -q --hard HEAD~1 && printf '{\n  "version": "1.0.0",\n  "dependencies": {}\n}\n' > package.json && git add -A && git commit -qm "chore: pkg" ); report APPROVED "$(git -C "$D" rev-parse HEAD)"
+( cd "$D" && sed -i.bak 's/1.0.0/1.1.0/' package.json && rm package.json.bak && git commit -qam "chore: bump" ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "0" "gate: only the version line of package.json changed → green"
+( cd "$D" && sed -i.bak 's/"dependencies": {}/"dependencies": {"evil":"1"}/' package.json && rm package.json.bak && git commit -qam "chore: dep" ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: a dependency added after the review → red"
+rm -rf "$D"
+for F in dp-build dp-pr dp-hotfix; do assert_contains "$(cat "$REPO/.claude/commands/$F.md")" "prompts/team/lead-review.md" "$F sends the change to independent reviewers"; done
+for F in dp-build dp-pr; do assert_contains "$(cat "$REPO/.claude/commands/$F.md")" "review.sh gate" "$F ties the approval to the reviewed commit"; done
+assert_contains "$(cat "$REPO/.claude/skills/auto-merge/SKILL.md")" "review.sh gate" "auto-merge checks the review gate"
+OLDTAG=$(grep -rlE '🟢 (\*\*)?Nit|APPROVED WITH WARNINGS|🔴 (\*\*)?(CRITICAL|BLOCKER)' "$REPO/.claude" "$REPO/.devpilot" "$REPO/README.md" "$REPO/CLAUDE.md" 2>/dev/null | grep -vE '/egm|spec-review' | tr '\n' ' ')
+assert_eq "${OLDTAG:-none}" "none" "one set of code-review labels and verdicts everywhere"
+D=$(sandbox); ( cd "$D" && bash "$REPO/install.sh" --update >/dev/null 2>&1 )
+assert_eq "$([ -f "$D/REVIEW.md" ] && [ -f "$D/scripts/review.sh" ] && [ -f "$D/.claude/agents/review-verifier.md" ] && echo ok)" "ok" "--update brings REVIEW.md, review.sh and the reviewers"
+( cd "$D" && echo "our rule" >> REVIEW.md && bash "$REPO/install.sh" --update >/dev/null 2>&1 ); assert_contains "$(cat "$D/REVIEW.md")" "our rule" "--update keeps the team's REVIEW.md"
+rm -rf "$D"
+
 echo "== review-metrics.sh — review the reviewers =="
 D=$(sandbox)
 NOW=$(date +%s); DAY=86400
@@ -1753,7 +1814,7 @@ gc() {  # gc <days-ago> <message> — commit everything at that date
 }
 ( cd "$D" && mkdir -p src docs/reviews && echo 0 > src/fees.ts && echo 0 > src/tax.ts && echo 0 > src/raffle.ts && echo 0 > src/old.ts )
 gc 60 "chore: base"; ( cd "$D" && git branch -M develop )
-( cd "$D" && echo 1 >> src/fees.ts && printf '# Review\n🟢 Nit — src/other.ts:3\n' > docs/reviews/fees.md ); gc 30 "feat(fees): transfer fees (#10)"
+( cd "$D" && echo 1 >> src/fees.ts && printf '# Review\n🟡 Nit — src/other.ts:3\n' > docs/reviews/fees.md ); gc 30 "feat(fees): transfer fees (#10)"
 ( cd "$D" && echo 1 >> src/tax.ts && printf '# Review\n🔴 Important — src/tax.ts:9 — rounding\n' > docs/reviews/tax.md ); gc 29 "feat(tax): VAT (#11)"
 ( cd "$D" && echo 1 >> src/raffle.ts ); gc 28 "feat(raffle): draw (#12)"
 ( cd "$D" && echo 1 >> src/old.ts ); gc 50 "feat(old): legacy (#9)"

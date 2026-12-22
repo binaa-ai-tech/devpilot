@@ -85,6 +85,7 @@
       "Bash(bash scripts/reliability.sh *)",
       "Bash(bash scripts/resolve-model.sh *)",
       "Bash(bash scripts/review-metrics.sh *)",
+      "Bash(bash scripts/review.sh *)",
       "Bash(bash scripts/rules-guard.sh *)",
       "Bash(bash scripts/run-tests.sh *)",
       "Bash(bash scripts/scope-guard.sh *)",

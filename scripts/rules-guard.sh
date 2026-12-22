@@ -68,6 +68,7 @@ scripts/open-pr.sh
 scripts/protect-branches.sh
 scripts/reliability.sh
 scripts/review-metrics.sh
+scripts/review.sh
 scripts/rollback.sh
 scripts/rules-guard.sh
 scripts/run-tests.sh

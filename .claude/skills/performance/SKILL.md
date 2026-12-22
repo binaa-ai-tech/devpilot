@@ -28,8 +28,8 @@ on `/dp-test perf`). Database depth lives in `efcore-sqlserver`.
 - [ ] Hot, rarely-changing reference data cached (`IMemoryCache` / `HybridCache`) with expiry.
 
 ### Severity
-- 🔴 **BLOCKER**: N+1 on a hot path, blocking async call, unbounded list response, missing FK index.
-- 🟡 **WARNING**: eager route, no debounce, `SELECT *` on a large table, uncached hot lookup.
+- 🔴 **Important**: N+1 on a hot path, blocking async call, unbounded list response, missing FK index.
+- 🟡 **Nit**: eager route, no debounce, `SELECT *` on a large table, uncached hot lookup.
 
 ## Part 2 — Performance testing
 
@@ -53,5 +53,5 @@ Take budgets from the requirements; when silent, hold these and record them in t
 - Report **percentiles, never averages**; warm up first; pin dataset + duration so runs compare.
 
 ### Gate
-A budget violation on a hot path is a 🔴 **BLOCKER** in the QA report — attach the numbers
+A budget violation on a hot path **blocks** in the QA report — attach the numbers
 (baseline vs. now, percentile table), not adjectives.

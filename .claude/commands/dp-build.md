@@ -133,15 +133,17 @@ Commit the evidence with the work: `git add docs/tasks/*-evidence docs/feature-m
 
 ## Step 6 — Review gate + version bump + one PR → develop
 
-**Review (Team Lead):** the checklist comes from the base branch, not this branch's copy —
-`bash scripts/rules-guard.sh show .claude/skills/review-checklist/SKILL.md`; `security-scan` over
-auth/input changes, `bash scripts/reliability.sh match` (answer each triggered item with evidence),
-`definition-of-done` — never open around a 🔴 Important. First run
-`bash scripts/rules-guard.sh touched`: exit 1 means the diff edits its own checks — the review and
-the PR body start with the banner it prints, and the PR is never auto-merged. Then:
+**Review — not by this session.** You planned and built this, so you cannot judge it. Follow
+`.devpilot/prompts/team/lead-review.md` (loaded with `bash scripts/rules-guard.sh show`): it builds the
+packet, spawns the independent `review-*` agents, has `review-verifier` check each finding, and writes
+`docs/reviews/<SPRINT_SLUG>.md`. 🔴 findings go to the layer's developer agent, then back to the same
+reviewers — at most 2 rounds. `bash scripts/rules-guard.sh touched` exits 1 → the diff edits its own
+checks: the review and the PR body start with the banner it prints, and the PR is never auto-merged.
+Then every gate, in this order — any failure stops the PR:
 ```bash
-STRICT=1 bash scripts/test-guard.sh
-bash scripts/commit-gate.sh mark code-review      # only once the review is APPROVED — feeds the Verified: stamp
+STRICT=1 bash scripts/test-guard.sh && STRICT=1 bash scripts/audit.sh || exit 1
+bash scripts/review.sh gate "docs/reviews/$SPRINT_SLUG.md" || exit 1      # APPROVED, for exactly this code
+bash scripts/commit-gate.sh mark code-review                             # feeds the Verified: stamp
 for KEY in <STORY_KEYS>; do bash scripts/verify.sh gate "$KEY" || exit 1; done   # no passing verify report → no PR
 ```
 
@@ -167,7 +169,7 @@ git commit -m "chore(release): bump version to $VERSION" --trailer "Verified: no
 ### Items
 - [<KEY>](<tracker.sh url KEY>) — <title>   (one line per Story; add `<tracker.sh ref KEY>`)
 ### QA
-<verdict table from docs/qa/<SPRINT_SLUG>.md> · Review: docs/reviews/<slug>.md
+<verdict table from docs/qa/<SPRINT_SLUG>.md> · Review: docs/reviews/<SPRINT_SLUG>.md
 ### Verify
 <the Result line + journey table of each docs/tasks/<KEY>-evidence/verify-report.md, or the written
 "no runtime surface" reason> · feature map: <reviewed | ⚠️ DRAFT — needs owner review>

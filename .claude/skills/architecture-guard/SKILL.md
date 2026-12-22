@@ -20,7 +20,7 @@ HTTP Request → Controller → Service → Repository → Database
 - **Repository**: ALL data access. Return domain models. Zero business logic. Zero HTTP concerns.
 - **DTO vs Domain model**: DTOs cross the API boundary (in/out of controllers). Domain models live inside the service layer.
 
-### BLOCKER violations
+### 🔴 Important violations
 - Business logic in a Controller action method
 - `DbContext` or any repository injected directly into a Controller
 - Domain model returned directly from a Controller endpoint (must map to DTO first)
@@ -38,7 +38,7 @@ HTTP Request → Controller → Service → Repository → Database
 - **Smart (container) components**: Connect to services, manage state, pass data down via `input()`. Named `*PageComponent` or `*ContainerComponent`.
 - **Dumb (presentational) components**: Receive data via `input()`, emit events via `output()`. No service injection. Fully testable in isolation.
 
-### BLOCKER violations
+### 🔴 Important violations
 - A service injected into a presentational component
 - An HTTP call made directly from a component (must go through a service)
 - Business logic in a template (`@if` expressions more than a simple boolean, method calls that transform data)

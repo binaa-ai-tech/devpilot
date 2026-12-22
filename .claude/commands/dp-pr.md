@@ -67,6 +67,11 @@ For each unresolved thread:
 3. **Reply** on every thread (what changed + commit, or why not); resolve the fixed ones.
    Re-request review from humans who asked for changes.
 
+**Then the independent review.** `bash scripts/review.sh gate docs/reviews/<slug>.md` passes → this exact
+code is already approved, continue. Otherwise (no report — also on a PR DevPilot didn't open — or source
+changed since) run `.devpilot/prompts/team/lead-review.md` on the PR branch; its 🔴 rows are fixed like
+review comments. Run it again after the last fix cycle of Step 2 if that cycle changed source.
+
 ## Step 2 — CI fix loop (max 3 cycles)
 
 1. **Base moved?** Update the branch: `git pull --rebase origin $BASE_BRANCH` on a branch DevPilot
@@ -100,7 +105,7 @@ PR comment, and `bash scripts/notify.sh blocked "PR <n> still red after 3 fix cy
 
 ## Step 3 — Merge per policy
 
-All ladder gates green on the **head commit** (build/tests, audit, no open 🔴 review, QA PASS, CI):
+All ladder gates green on the **head commit** (build/tests, audit, `review.sh gate`, QA PASS, CI):
 - `pr-only` → stop: "green and ready for a human merge".
 - `auto` → squash-merge + delete branch (transport table). Azure: auto-complete merges the
   moment branch policies pass — `pr-complete` exit 3 means *armed, waiting on policies*: re-check

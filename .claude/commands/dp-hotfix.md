@@ -17,7 +17,8 @@ CD pipeline behind the production approval. Skips the backlog/sprint machinery �
    ```
 3. **Implement** the minimal fix with the `team-dotnet` / `team-python` / `team-frontend` agent for the affected layer. Minimum diff —
    no refactoring under pressure. Follow the debugging method in `.claude/skills/self-heal/SKILL.md` (Part 0) first.
-4. **Self-review:** `git diff main...HEAD` — confirm scope is tight.
+4. **Review:** confirm the diff is minimal, then one independent pass — `.devpilot/prompts/team/lead-review.md`
+   with `--base main` and the bug as spec. An emergency is when a second pair of eyes pays most; it takes minutes.
 5. **Ship through the pipeline** — push the branch; `devpilot-cd` builds it once → **SIT** (smoke)
    → waits for the **PRD approval** (hotfixes skip UAT). Tell the user to approve PRD once SIT is
    green (`/dp-release` → *Reading the pipeline*). Red → fix on the branch, never bypass.

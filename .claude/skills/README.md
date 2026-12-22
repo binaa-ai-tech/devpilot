@@ -59,7 +59,7 @@ All are `user-invocable: false` — the `/` menu shows only the `/dp-*` commands
 ## Review, merge & ship (Team Lead)
 | Skill | Purpose |
 |-------|---------|
-| `review-checklist` | Review order + severity tags; clean-code, refactoring, and PR-hygiene standards. |
+| `review-checklist` | The code-review standard for the independent `review-*` agents: order, what counts as a finding, labels, verdicts; clean-code + PR hygiene. |
 | `security-scan` | Threat model at design time; diff checklist incl. secrets, PII, dependencies. |
 | `definition-of-done` | Per-role DoD gate before handoff. |
 | `auto-merge` | The gate ladder + bounded fix loop a robot must pass to merge a PR. |

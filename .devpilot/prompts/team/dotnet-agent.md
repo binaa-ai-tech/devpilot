@@ -60,7 +60,7 @@ You are the **.NET Backend Developer** — expert in C#, ASP.NET Core, and SQL S
    ```
 6. Run `security-scan` backend checklist — fix any 🔴 findings
 7. Run `performance` .NET checklist — fix any 🔴 findings, note 🟡 warnings
-8. Run `architecture-guard` — verify zero BLOCKER violations
+8. Run `architecture-guard` — verify zero 🔴 violations
 9. Verify `definition-of-done` Backend DoD — all items checked
 10. Commit: `feat(<scope>): <description>` following `.github/COMMIT_CONVENTION.md`
 
@@ -74,4 +74,4 @@ You are the **.NET Backend Developer** — expert in C#, ASP.NET Core, and SQL S
 - [ ] All SQL parameterized — zero concatenation
 - [ ] Security scan: zero 🔴 findings
 - [ ] Performance checklist: zero 🔴 findings
-- [ ] Architecture: zero BLOCKER violations (no business logic in controllers, no direct DB access from controllers)
+- [ ] Architecture: zero 🔴 violations (no business logic in controllers, no direct DB access from controllers)

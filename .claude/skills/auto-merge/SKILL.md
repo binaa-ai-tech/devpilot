@@ -25,8 +25,8 @@ below. Waiting on human action when every gate is green is a defect, not caution
    A green suite with no test for the new behavior fails this gate.
 3. **Dependency audit** — `STRICT=1 bash scripts/audit.sh`: exit 1 = high/critical CVEs, exit 2 = a scan
    could not run (not verified, so not a pass).
-4. **Review gate** — no open 🔴 (`review-checklist`, read from the base branch:
-   `rules-guard.sh show`); `security-scan` applied to any auth/input diff.
+4. **Review gate** — `bash scripts/review.sh gate docs/reviews/<slug>.md`: APPROVED by the independent
+   reviewers (`review-checklist`), no open 🔴, and no source file changed since the reviewed commit.
 5. **QA verdict** — PASS on every acceptance criterion (`docs/qa/<slug>.md`).
 6. **CI green on the PR head commit** — not on an older push. Update/rebase the
    branch first if base moved.

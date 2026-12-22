@@ -33,7 +33,7 @@ The end-to-end SDLC contract (phases, gates, roles) lives in `.devpilot/process.
   SPRINT  → feature: own sprint · bug: active sprint · P0/P1: refused → /dp-hotfix
   BUILD   → team-dotnet (API · EF Core · OpenAPI) or team-python (FastAPI · agents) ║ team-frontend (Angular · generated client)
   QA      → Vitest · xUnit + real SQL Server · Playwright journeys + axe
-  REVIEW  → review-checklist · security · performance · test guard (strict)
+  REVIEW  → independent review-* agents (review.sh packet) → review-verifier → review.sh gate · test guard · audit (strict)
   VERSION → version.sh bump from develop (feature → minor · bug → patch)
   MERGE   → one PR "[vX.Y.Z] …" → develop (auto-merge ladder; GitHub or Azure Repos)
   CLOSE   → close-delivery.sh: items Done · Epic Done · sprint closed · back on develop
@@ -105,7 +105,8 @@ Change with `/dp-setup models <auto|balanced|save>`. Reference: `.devpilot/confi
 - **Rules:** `.devpilot/rules.md` (router) + `.devpilot/rules/<angular|dotnet|python|sqlserver>.md`.
 - **Skills:** `.claude/skills/<name>/SKILL.md` — native Claude Code skills, hidden from the `/` menu
   (`user-invocable: false`); index in `.claude/skills/README.md`.
-- **Agents:** `.claude/agents/` — team-ba, team-lead, team-frontend, team-dotnet, team-python, team-qa
+- **Agents:** `.claude/agents/` — team-ba, team-lead, team-frontend, team-dotnet, team-python, team-qa,
+  review-correctness, review-security, review-design, review-verifier (independent code review; rules: `REVIEW.md`)
   (spawned by the commands; never called directly).
 
 ---

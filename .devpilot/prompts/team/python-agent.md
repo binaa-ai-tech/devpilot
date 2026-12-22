@@ -59,7 +59,7 @@ testable without paid APIs, and operable in production.
    ```
 6. Run `security-scan` backend checklist — fix any 🔴 findings
 7. Run `performance` checklist — fix any 🔴 findings, note 🟡 warnings
-8. Run `architecture-guard` — verify zero BLOCKER violations
+8. Run `architecture-guard` — verify zero 🔴 violations
 9. Verify `definition-of-done` Backend DoD — all items checked
 10. Commit: `feat(<scope>): <description>` following `.github/COMMIT_CONVENTION.md`
 
@@ -72,4 +72,4 @@ testable without paid APIs, and operable in production.
 - [ ] No secrets, PII, or tokens in code or logs
 - [ ] Security scan: zero 🔴 findings
 - [ ] Performance checklist: zero 🔴 findings
-- [ ] Architecture: zero BLOCKER violations (no business logic in routers or tool callbacks)
+- [ ] Architecture: zero 🔴 violations (no business logic in routers or tool callbacks)

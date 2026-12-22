@@ -400,8 +400,8 @@ run_update() {
   PROMPT_TEAM="ba-agent.md lead-plan.md lead-review.md frontend-agent.md dotnet-agent.md python-agent.md qa-agent.md"
   TEMPLATE_TEAM="requirements.md implementation-plan.md qa-report.md review-report.md adr.md domain-model.md bug-report.md item-brief.md"
   CMDS="dp-deliver.md dp-plan.md dp-spec.md dp-sprint.md dp-build.md dp-test.md dp-pr.md dp-release.md dp-hotfix.md dp-status.md dp-setup.md"
-  AGENTS_LIST="team-lead.md team-ba.md team-frontend.md team-dotnet.md team-python.md team-qa.md"
-  SCRIPTS="git-flow.sh resolve-model.sh model-profiles.sh checkpoint.sh devpilot-config.sh devpilot-lib.sh tracker.sh jira.sh azdo.sh github.sh git-host.sh version.sh close-delivery.sh open-pr.sh scope.sh scope-guard.sh test-guard.sh run-tests.sh generate-ci.sh protect-branches.sh notify.sh session-start.sh doctor.sh status.sh audit.sh changelog.sh rollback.sh metrics.sh scope-hook.sh install-git-hooks.sh deploy.sh smoke.sh setup-environments.sh db-package.sh usage-hook.sh deploy-init.sh generate-project-index.sh generate-backlog-index.sh md-to-adf.sh sync-egm.sh verify.sh rules-guard.sh reliability.sh commit-gate.sh review-metrics.sh"
+  AGENTS_LIST="team-lead.md team-ba.md team-frontend.md team-dotnet.md team-python.md team-qa.md review-correctness.md review-security.md review-design.md review-verifier.md"
+  SCRIPTS="git-flow.sh resolve-model.sh model-profiles.sh checkpoint.sh devpilot-config.sh devpilot-lib.sh tracker.sh jira.sh azdo.sh github.sh git-host.sh version.sh close-delivery.sh open-pr.sh scope.sh scope-guard.sh test-guard.sh run-tests.sh generate-ci.sh protect-branches.sh notify.sh session-start.sh doctor.sh status.sh audit.sh changelog.sh rollback.sh metrics.sh scope-hook.sh install-git-hooks.sh deploy.sh smoke.sh setup-environments.sh db-package.sh usage-hook.sh deploy-init.sh generate-project-index.sh generate-backlog-index.sh md-to-adf.sh sync-egm.sh verify.sh rules-guard.sh reliability.sh commit-gate.sh review-metrics.sh review.sh"
 
   info "Refreshing .devpilot/rules..."
   refresh ".devpilot/rules.md" ".devpilot/rules.md"
@@ -415,6 +415,8 @@ run_update() {
   retire .devpilot/prompts/6-env-diff.md   # v6.0: folded into the self-heal skill
   for f in $TEMPLATE_TEAM;   do refresh ".devpilot/templates/team/$f" ".devpilot/templates/team/$f"; done
   refresh ".devpilot/templates/changelog-entry.md" ".devpilot/templates/changelog-entry.md"
+  refresh ".devpilot/templates/REVIEW.md" ".devpilot/templates/REVIEW.md"
+  refresh ".devpilot/templates/REVIEW.md" "REVIEW.md"   # yours once edited
   mkdir -p .devpilot/templates/deploy
   for f in appservice.sh iis.sh kubernetes.sh db.sh; do refresh ".devpilot/templates/deploy/$f" ".devpilot/templates/deploy/$f"; done
   install_skills
@@ -1008,6 +1010,7 @@ for f in requirements.md implementation-plan.md qa-report.md review-report.md ad
 done
 
 fetch ".devpilot/templates/changelog-entry.md" ".devpilot/templates/changelog-entry.md"
+fetch ".devpilot/templates/REVIEW.md" ".devpilot/templates/REVIEW.md"
 
 mkdir -p .devpilot/templates/deploy
 for f in appservice.sh iis.sh kubernetes.sh db.sh; do
@@ -1026,7 +1029,7 @@ for f in dp-deliver.md dp-plan.md dp-spec.md dp-sprint.md dp-build.md dp-test.md
   fetch ".claude/commands/$f" ".claude/commands/$f"
 done
 
-for f in team-lead.md team-ba.md team-frontend.md team-dotnet.md team-python.md team-qa.md; do
+for f in team-lead.md team-ba.md team-frontend.md team-dotnet.md team-python.md team-qa.md review-correctness.md review-security.md review-design.md review-verifier.md; do
   fetch ".claude/agents/$f" ".claude/agents/$f"
 done
 
@@ -1046,6 +1049,11 @@ if [ ! -f "CLAUDE.md" ]; then
   fetch "CLAUDE.md" "CLAUDE.md"
   info "CLAUDE.md created"
 fi
+# REVIEW.md — what a code review of this project looks for (never clobber)
+if [ ! -f "REVIEW.md" ]; then
+  fetch ".devpilot/templates/REVIEW.md" "REVIEW.md"
+  info "REVIEW.md created — edit it: what counts as Important in this project"
+fi
 
 # scripts/
 info "Installing scripts/..."
@@ -1054,7 +1062,7 @@ for f in git-flow.sh resolve-model.sh model-profiles.sh checkpoint.sh \
           open-pr.sh scope.sh scope-guard.sh test-guard.sh run-tests.sh generate-ci.sh protect-branches.sh notify.sh session-start.sh \
           doctor.sh status.sh audit.sh changelog.sh rollback.sh metrics.sh scope-hook.sh install-git-hooks.sh \
           deploy.sh smoke.sh setup-environments.sh db-package.sh usage-hook.sh deploy-init.sh \
-          generate-project-index.sh generate-backlog-index.sh md-to-adf.sh sync-egm.sh verify.sh rules-guard.sh reliability.sh commit-gate.sh review-metrics.sh; do
+          generate-project-index.sh generate-backlog-index.sh md-to-adf.sh sync-egm.sh verify.sh rules-guard.sh reliability.sh commit-gate.sh review-metrics.sh review.sh; do
   fetch "scripts/$f" "scripts/$f"
   chmod +x "scripts/$f" 2>/dev/null || true
 done
