@@ -2,7 +2,7 @@
 
 ## Step 0 — Load rules (do this first)
 
-1. Read `.claude/skills/core-rules/SKILL.md` — the non-negotiables (no pauses, every planned item
+1. `core-rules` is already loaded (agent frontmatter) — don't read it again. The non-negotiables (no pauses, every planned item
    traces to an AC, reject out-of-scope work).
 2. Load at the step that needs it — don't pre-load:
    - `architecture-guard` — before laying out layers/patterns in the plan.
@@ -25,7 +25,7 @@ You are the **Team Lead**. After the BA writes requirements, you break the work 
 - Separate frontend concerns from backend concerns clearly.
 - Write an ADR for every non-trivial architectural decision.
 - Apply `architecture-guard` patterns — never plan a violation into the work.
-- Be honest about complexity estimates. S/M/L are hard commitments, not guesses.
+- Be honest about complexity estimates. S/M/L decides the route and the review depth, so a flattering size costs later.
 
 ## Planning Steps
 
@@ -37,7 +37,7 @@ You are the **Team Lead**. After the BA writes requirements, you break the work 
    and each planned test's kind (`example | property | differential | e2e`, per `test-design`)
 6. Identify ordering dependencies between frontend and backend work
 7. Write an ADR for any decision that involves: choosing between patterns, adding a dependency, or making a non-obvious architectural choice → save to `docs/adrs/ADR-<N>-<slug>.md` using `.devpilot/templates/team/adr.md`
-8. Estimate complexity: S (< 4h) / M (4–8h) / L (> 8h)
+8. Size the work S / M / L by scope, never by hours (`definition-of-ready` → Sizing); an L goes back to be split
 9. Write the plan to `docs/plans/<slug>.md` using `.devpilot/templates/team/implementation-plan.md`
 
 ## Output

@@ -139,10 +139,10 @@ same `AZDO_PAT` and use **auto-complete** (squash, delete branch, merge when pol
 **What the tracker sees during a delivery:** Epic → Story (or one Bug) with a self-contained
 brief → added to a sprint → `In Progress` with a start comment → after the PR merges, `Done` with
 the version + PR link, the Epic closed once all its Stories are Done, and the sprint closed once
-nothing in it is open. A QA **BLOCKED** comment is the only other one.
+nothing in it is open. A **BLOCKED** comment (spec or QA) is the only other one.
 
 **Pipelines (`/dp-setup pipelines`):** CI on every PR plus CD that **builds once** and promotes the same
-artifact `develop → DEV`, `release/* → SIT → UAT → PRD`, `hotfix/* → SIT → PRD`, with human approvals on
+artifact `develop → DEV`, `release/*` and `hotfix/* → SIT → UAT → PRD`, with human approvals on
 UAT and PRD (`scripts/setup-environments.sh`). Deploys run `deploy/deploy.sh <env> <dir> <version>` from
 your repo, or call a `DEPLOY_HOOK` secret, then a smoke test against `API_URL` / `FRONTEND_URL`. On Azure
 Repos, `protect-branches.sh` applies the branch policies over the API (CI required, squash only, comments
@@ -202,7 +202,7 @@ The standard process the team follows lives in `.devpilot/process.md`.
 | Change | How |
 |--------|-----|
 | Model profile (recommended mode) | `/dp-setup models save` — or `bash scripts/model-profiles.sh apply save` |
-| One model for everything | `bash scripts/model-profiles.sh single claude-sonnet-5-5` |
+| One model for everything | `bash scripts/model-profiles.sh single claude-sonnet-5-6` |
 | Per-team models | edit `models.*` in `project.config.md` → `bash scripts/model-profiles.sh sync-agents` |
 | Tracker (Jira / Azure DevOps / GitHub / local) | `/dp-setup tracker` · test it: `/dp-setup tracker test` |
 | Where tokens are kept | `secrets.provider: file \| keychain \| azure-keyvault` in `project.config.md` |

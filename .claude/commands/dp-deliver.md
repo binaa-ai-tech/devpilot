@@ -1,3 +1,7 @@
+---
+description: "Deliver a requirement end to end: plan, sprint, build, QA, review, version bump, PR, merge into develop, close the tickets."
+argument-hint: "<requirement | KEY | resume> [--to sit]"
+---
 # /dp-deliver — Requirement → versioned PR → merged into develop → tickets & sprint closed
 
 Input: **$ARGUMENTS** — a feature, bug, or requirement in plain words, or an existing tracker
@@ -28,7 +32,8 @@ PR call through `scripts/open-pr.sh` / `scripts/azdo.sh` / `gh` / GitHub MCP.
 > 2. **Gray-zone dedup** (Step 1) — the request might be a duplicate; the user decides.
 >
 > Never pause to ask the user to test, review, or approve before merge. QA is `team-qa` + the
-> automated suites, review is the Team Lead gate, the merge gate is `auto-merge`.
+> automated suites, review is the independent `review-*` agents
+> (never this session), the merge gate is `auto-merge`.
 > Legitimate stops short of merge: a red gate the bounded fix loop couldn't clear (escalate with
 > the self-heal template) or `merge_policy: pr-only`. Production is never touched.
 
@@ -138,7 +143,8 @@ bash scripts/checkpoint.sh write --key <KEY> --slug "$SLUG" --branch "$(git bran
 
 ## Step 4 — Promote (only with `--to sit`)
 
-After a **confirmed** merge: `/dp-release sit` — it releases the version develop now carries
+After a **confirmed** merge: read `.claude/commands/dp-release.md` and follow its STAGE = sit (the
+command itself starts only when a person types it) — it releases the version develop now carries
 (the one this run set). UAT and PRD stay separate, human-gated steps.
 
 ---

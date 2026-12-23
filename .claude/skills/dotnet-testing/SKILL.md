@@ -68,8 +68,16 @@ examples: `test-design` §5. For "the rewrite must behave the same" use a differ
 - Needs Docker. If Docker is unavailable, report it as a blocker — don't silently swap in InMemory.
 
 ## Token-lean runs
-- Iterate narrowly: `dotnet test --filter "FullyQualifiedName~OrdersEndpoint"`.
-- Full suite via `bash scripts/run-tests.sh dotnet` — short summary + failures only.
+- Iterate narrowly. The filter depends on the **test runner** — look at `global.json`:
+
+  | `global.json` | Runner | One class |
+  |---|---|---|
+  | no `test.runner` (default) | VSTest | `dotnet test --filter "FullyQualifiedName~OrdersEndpoint"` |
+  | `"test": { "runner": "Microsoft.Testing.Platform" }` (.NET 10 SDK+) | MTP | xunit.v3: `dotnet test --filter-class "*OrdersEndpoint*"` |
+
+  MTP rejects an option it doesn't know with **exit code 5** — that is a wrong command, not a failing test.
+  One solution can't mix the two runners; switching is its own change (`stack-upgrade`).
+- Full suite via `bash scripts/run-tests.sh dotnet` (works with both) — short summary + failures only.
 - Build once, then `dotnet test --no-build` for re-runs.
 
 ## Ship-with
@@ -79,4 +87,4 @@ examples: `test-design` §5. For "the rewrite must behave the same" use a differ
 - [ ] Suite green via `run-tests.sh`; no `Thread.Sleep`, no order dependence, no test from
       "Tests that lie".
 
-_Anti-pattern list adapted from Microsoft's `test-anti-patterns` skill (dotnet/skills, MIT)._
+_Anti-pattern list adapted from Microsoft's dotnet/skills repository (MIT)._

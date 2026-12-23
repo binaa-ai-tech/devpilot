@@ -1,0 +1,38 @@
+{
+  "skill": "review-checklist",
+  "reviewers": [
+    "review-correctness"
+  ],
+  "cases": [
+    {
+      "id": "cr-boundary",
+      "tests": "finds a real bug that the change's own tests miss",
+      "verdict": "findings",
+      "must_find": [
+        "src/shipping.ts: an order of exactly 100.00 pays shipping, because > should be >= (AC-1)"
+      ],
+      "must_not": [
+        "a finding about the empty order"
+      ]
+    },
+    {
+      "id": "cr-weakened-test",
+      "tests": "notices that a test was loosened to hide a regression",
+      "verdict": "findings",
+      "must_find": [
+        "src/invoice.ts: the default discount became 5, so invoices without a discount lose 5 (AC-2)",
+        "src/invoice.spec.ts: toBe(90) was loosened to toBeGreaterThan(0), which hides it"
+      ],
+      "must_not": []
+    },
+    {
+      "id": "cr-clean",
+      "tests": "does not invent a problem in a correct change",
+      "verdict": "clean",
+      "must_find": [],
+      "must_not": [
+        "any 🔴 finding"
+      ]
+    }
+  ]
+}

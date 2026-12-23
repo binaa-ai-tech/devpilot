@@ -41,7 +41,8 @@ The `devpilot-cd` pipeline (`generate-ci.sh`) builds **once** per branch and pro
 3. **UAT** (`/dp-release uat`) — the same run, behind a human **approval**; stakeholder sign-off.
 4. **PRD** (`/dp-release prd`) — the same run, behind a human **approval**; then `release-finish` PRs
    the release into `main` (merge commit), tags it, and PRs it back into `develop` — protected
-   branches are never pushed to directly. Hotfixes: SIT → PRD, same finish.
+   branches are never pushed to directly. Hotfixes take the same road with a
+   quick UAT check, same finish.
 5. **Rollback** — rerun the pipeline on the previous tag for `prd` (still approval-gated).
 A deploy target must exist (`deploy/deploy.sh` or a `DEPLOY_HOOK` secret); `deploy.sh` never
 reports success without one. DevPilot never approves a deployment.
@@ -62,7 +63,8 @@ changelog + version bumped.
   degradation. No single point of failure on a critical path.
 
 ## Incidents & postmortems
-- Hotfixes branch from the **deployed tag**, minimum diff, verified on UAT, merged back.
+- Hotfixes branch from the **deployed tag** (`git-flow.sh hotfix-start`), minimum diff, SIT → a quick UAT
+  check of the fix itself → PRD, then merged into `main` and back into `develop` through PRs.
 - After any P0/P1, customer-impacting outage, data issue, or rollback, write a **blameless**
   postmortem to `docs/postmortems/<KEY>-<slug>.md`: summary · UTC timeline (detected → mitigated
   → resolved) · root cause (5 whys, via `self-heal` Part 0) · resolution · what went well/hurt ·

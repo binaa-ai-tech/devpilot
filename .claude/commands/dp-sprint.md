@@ -1,3 +1,7 @@
+---
+description: "Group READY Stories into sprints and recommend the run order."
+argument-hint: "[theme or keys]"
+---
 # /dp-sprint — Organize the backlog into sprints
 
 Input: **$ARGUMENTS** — optional. Empty = organize all unplanned Stories. You may pass
@@ -63,7 +67,6 @@ from the tracker alone:
 for KEY in <KEY1> <KEY2> ...; do
   # ensure the brief (docs/tasks/<slug>-brief.md) names Sprint: <sprint name>, then:
   bash scripts/tracker.sh describe "$KEY" "docs/tasks/<slug>-brief.md"
-  bash scripts/tracker.sh comment "$KEY" "🗂 Added to sprint <sprint name> — the description is a self-contained brief."
 done
 ```
 

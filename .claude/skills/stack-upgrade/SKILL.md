@@ -29,7 +29,9 @@ outputs for the same inputs (differential tests, below).
 - `npx ng update @angular/core@<N> @angular/cli@<N>` — let the schematics migrate; then
   `@angular/material@<N>` and other `@angular/*` packages. Commit the schematic output separately
   from hand fixes.
-- Check the Node version the new major needs and update `.nvmrc` / `engines.node` with it.
+- Move Node and TypeScript with it (`.nvmrc`, `engines.node`, `typescript`). Angular 22 needs **TypeScript
+  6.0** (`>=6.0 <6.1` — a newer one is refused) and Node `^22.22.3 || ^24.15 || >=26`. For any other version
+  read them, don't guess: `npm view @angular/compiler-cli@<N> peerDependencies engines`.
 - Re-read `angular-dev` → version notes (OnPush default on 22+, Signal Forms, `@Service()`); don't
   rewrite working code to the new style inside the upgrade PR.
 
@@ -42,7 +44,8 @@ outputs for the same inputs (differential tests, below).
   model didn't change; delete it. A non-empty one is a finding to review.
 - Swashbuckle on .NET 9+: keep what exists; the built-in OpenAPI switch is a separate change
   (`dotnet-api`), and the committed OpenAPI document must come out identical (`api-contract`).
-- xUnit v2 → v3 is its own change (`dotnet-testing`).
+- xUnit v2 → v3 is its own change, and so is moving `dotnet test` from VSTest to Microsoft.Testing.Platform:
+  every test project moves together and the filter syntax changes (`dotnet-testing`).
 
 ## Differential tests — prove "nothing changed" by comparing old and new
 The same tests passing is necessary; it only covers what the tests look at. A differential test

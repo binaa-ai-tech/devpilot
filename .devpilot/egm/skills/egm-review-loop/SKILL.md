@@ -9,13 +9,16 @@ description: >-
   apply approved fixes. Use when reviewing design docs, READMEs, feature
   specifications, implementation plans, or verifying document completeness
   and tone.
+metadata:
+  logo: assets/icon.svg
 ---
 
-> **DevPilot:** vendored from google/elephant-goldfish-model@b7d9e27 (Apache-2.0). Read `.devpilot/egm/DEVPILOT.md` first — it overrides `docs/claude.md` where they differ. EGM root: `.devpilot/egm`.
+> **DevPilot:** vendored from google/elephant-goldfish-model@95a088f (Apache-2.0). Read `.devpilot/egm/DEVPILOT.md` first — it overrides `docs/claude.md` where they differ. EGM root: `.devpilot/egm`.
 
 # Goldfish Review: Loop (Orchestration Driver)
 
-When running in Codex or ChatGPT Work, first read [Codex integration](../../docs/codex.md).
+In Codex or ChatGPT, apply [Codex integration](../../docs/codex.md) preflight
+before each phase. Stop and report if unreadable.
 In Claude Code or Cowork, read `.devpilot/egm/docs/claude.md` first.
 
 ## Overview

@@ -3,13 +3,15 @@
 # sync-egm.sh — vendor Google's Elephant-Goldfish Model (EGM) into DevPilot
 #
 # Usage:
-#   bash scripts/sync-egm.sh                 # latest main of google/elephant-goldfish-model
-#   bash scripts/sync-egm.sh --ref <tag|sha> # a pinned upstream version
+#   bash scripts/sync-egm.sh                 # the release DevPilot is pinned to (PIN below)
+#   bash scripts/sync-egm.sh --latest        # is there a newer upstream release? (changes nothing)
+#   bash scripts/sync-egm.sh --ref <tag|sha> # another version (main = unreleased work: read the diff)
 #   bash scripts/sync-egm.sh --from <dir>    # an existing local checkout (offline)
 #
 # What it does (idempotent — re-run it to pick up upstream fixes):
-#   distributions/claude/{skills,agents,resources,LICENSE,README.md} + the docs the skills link → .devpilot/egm/
-#   distributions/claude/.claude-plugin/agents/*.md (Claude adapters)    → .claude/agents/egm-*.md
+#   {skills,agents,resources,LICENSE,README.md} + the docs the skills link → .devpilot/egm/
+#   .claude-plugin/agents/*.md (Claude adapters)                           → .claude/agents/egm-*.md
+# The plugin is the upstream repo root since 0.2.0; before that it was distributions/claude/. Both work.
 # and rewrites plugin paths for a project install:
 #   ${CLAUDE_PLUGIN_ROOT}  → .devpilot/egm        /egm:egm-<skill> → /dp-spec <skill>
 #   egm:egm-<agent>        → egm-<agent>          ../../docs/      → ../../docs/ (unchanged layout)
@@ -22,12 +24,22 @@
 set -euo pipefail
 
 REPO_URL="https://github.com/google/elephant-goldfish-model"
-REF="main"; FROM=""
+# Reviewed release: bump both together, after reading the upstream diff. A tag that no longer points
+# at this commit is refused.
+PIN="v0.2.0"; PIN_SHA="95a088f4348798a1e0053d026d27d9b4b81ec613"
+REF="$PIN"; FROM=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --ref)  REF="${2:?--ref needs a value}"; shift 2 ;;
     --from) FROM="${2:?--from needs a directory}"; shift 2 ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    --latest)
+      NEW=$(git ls-remote --tags --refs "$REPO_URL" 'v*' | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+        | awk -F'[v.]' '{ printf "%05d%05d%05d %s\n", $2, $3, $4, $0 }' | sort | tail -1 | cut -d' ' -f2) || true
+      [ -n "$NEW" ] || { echo "❌ could not read the releases of $REPO_URL" >&2; exit 1; }
+      if [ "$NEW" = "$PIN" ]; then echo "✅ EGM $PIN is the latest release"
+      else echo "⬆️  EGM $NEW is out (pinned: $PIN) — read $REPO_URL/compare/$PIN...$NEW, then: sync-egm.sh --ref $NEW"; fi
+      exit 0 ;;
+    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1 (see --help)" >&2; exit 1 ;;
   esac
 done
@@ -53,11 +65,21 @@ else
   fi
   SRC_REPO="$TMP/egm"
 fi
-SRC="$SRC_REPO/distributions/claude"
-[ -d "$SRC/skills" ] && [ -d "$SRC/.claude-plugin/agents" ] || {
-  echo "❌ $SRC does not look like EGM's Claude distribution (skills/ and .claude-plugin/agents/ expected)" >&2; exit 1; }
+SRC=""
+for d in "$SRC_REPO" "$SRC_REPO/distributions/claude"; do
+  if [ -d "$d/skills" ] && [ -d "$d/agents" ] && [ -d "$d/resources" ] && [ -d "$d/.claude-plugin/agents" ]; then SRC="$d"; break; fi
+done
+[ -n "$SRC" ] || {
+  echo "❌ $SRC_REPO does not look like EGM (skills/, agents/, resources/ and .claude-plugin/agents/ expected at its root)." >&2
+  echo "   Upstream may have moved its files again — nothing was changed here." >&2; exit 1; }
 
 SHA="$(git -C "$SRC_REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
+if [ -z "$FROM" ] && [ "$REF" = "$PIN" ] && [ "$SHA" != "$PIN_SHA" ]; then
+  echo "❌ $PIN points at $SHA, not at the reviewed commit $PIN_SHA — the tag was moved. Nothing was changed." >&2; exit 1
+fi
+if [ -n "$FROM" ]; then
+  REF="$(git -C "$SRC_REPO" describe --tags --exact-match 2>/dev/null || echo "local checkout")"
+fi
 VERSION="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$SRC/.claude-plugin/plugin.json" | head -1)"
 
 # ── 1. Replace DevPilot's previous vendored copy (keep DevPilot's own DEVPILOT.md) ──
@@ -81,6 +103,7 @@ for doc in claude codex harnesses index; do
 done
 # Links to pages not vendored point upstream instead of to missing files.
 for f in "$DEST"/docs/*.md; do
+  [ -f "$f" ] || continue
   sed -i.bak -E 's#\]\((faq|getting_started|privacy|releases)\.md\)#](https://github.com/google/elephant-goldfish-model/blob/main/docs/\1.md)#g' "$f" && rm -f "$f.bak"
 done
 for d in "$SRC"/skills/egm-*/; do

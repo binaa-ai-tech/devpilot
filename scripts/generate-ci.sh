@@ -13,7 +13,7 @@
 #   CD — build ONCE, promote the same artifact DEV → SIT → UAT → PRD
 #        github → .github/workflows/devpilot-cd.yml · azure → azure-pipelines-cd.yml
 #        develop → DEV · release/* → SIT → UAT (approval) → PRD (approval)
-#        hotfix/* → SIT → PRD (approval) · manual run on a tag → redeploy/rollback one env
+#        hotfix/* → the same · manual run on a tag → redeploy/rollback one env
 #        (environments + approvals: bash scripts/setup-environments.sh)
 #        Left out with --no-cd, or for good with ci.cd: off in project.config.md
 #        (a project with no deploy target, deployed by hand).
@@ -59,7 +59,7 @@ case "$RUNS_ON" in ubuntu-*|windows-*|macos-*)
   NODE_CACHE=$'\n          cache: npm\n          cache-dependency-path: '"$NG_DIR/package-lock.json"
   PIP_CACHE=$'\n          cache: pip'
   NUGET_CACHE='
-      - uses: actions/cache@v4   # NuGet packages, keyed on the project files
+      - uses: actions/cache@v6   # NuGet packages, keyed on the project files
         with:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ hashFiles('"'**/*.csproj', '**/packages.lock.json', '**/Directory.Packages.props'"') }}
@@ -101,6 +101,12 @@ if [ "$DOTNET" = 1 ]; then
   [ -n "$F" ] && SLN_DIR=$(dirname "$F" | sed 's#^\./##')
   [ -z "$SLN_DIR" ] && SLN_DIR="."
 fi
+# .trx results for the test tab. Only VSTest has --logger: Microsoft.Testing.Platform (picked in
+# global.json) fails with exit code 5 on an option it does not know.
+DOTNET_LOGGER=' --logger "trx;LogFileName=results.trx"'
+for F in "$SLN_DIR/global.json" global.json; do
+  [ -f "$F" ] && jq -e '.test.runner == "Microsoft.Testing.Platform"' "$F" >/dev/null 2>&1 && DOTNET_LOGGER=""
+done
 PYTHON=0; [ "$BE" = "python" ] && PYTHON=1
 
 # Python service: the directory holding requirements.txt / pyproject.toml (repo root first).
@@ -188,19 +194,22 @@ concurrency:
   group: devpilot-ci-\${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read   # the token can read the code, nothing else
+
 jobs:
   devpilot-ci:
     name: devpilot-ci
     runs-on: $RUNS_ON
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0   # test-guard diffs against the target branch
 YML
 if [ -n "$NG_DIR" ]; then cat <<YML
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: $NODE_VER$NODE_CACHE
       - name: npm ci (Angular)
@@ -218,7 +227,7 @@ YML
 fi
 if [ "$DOTNET" = 1 ]; then cat <<YML
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: $DOTNET_SDK$NUGET_CACHE
       - name: build (.NET)
@@ -228,13 +237,13 @@ $(hook_file before-dotnet-tests.github.yml)
       - name: tests (.NET · xUnit + Testcontainers SQL Server)
         working-directory: $SLN_DIR
 $(dotnet_test_env "        ")
-        run: dotnet test --configuration Release --no-build --logger "trx;LogFileName=results.trx"
+        run: dotnet test --configuration Release --no-build$DOTNET_LOGGER
 $(hook_file after-dotnet-tests.github.yml)
 YML
 fi
 if [ "$PYTHON" = 1 ]; then cat <<YML
 
-      - uses: actions/setup-python@v5$PY_IF
+      - uses: actions/setup-python@v7$PY_IF
         with:
           python-version: "$PY_VER"$PIP_CACHE$PY_VENV
       - name: pip install (Python)
@@ -243,7 +252,7 @@ if [ "$PYTHON" = 1 ]; then cat <<YML
           python -m pip install --upgrade pip
           $PY_INSTALL
           [ -f requirements-dev.txt ] && pip install -r requirements-dev.txt || true
-          pip install pytest pytest-asyncio httpx$PY_RUFF_PKG
+          pip install pytest pytest-asyncio httpx pip-audit$PY_RUFF_PKG
 YML
 [ "$PY_RUFF" = 1 ] && cat <<YML
       - name: lint (Python · ruff)
@@ -278,7 +287,7 @@ cat <<'YML'
         run: STRICT=1 bash scripts/test-guard.sh "origin/${{ github.base_ref }}"
 
       - name: dependency audit — no new high/critical CVEs
-        run: STRICT=1 bash scripts/audit.sh
+        run: bash scripts/audit.sh --install-tools && STRICT=1 bash scripts/audit.sh
 
       - name: version is ahead of the target (parallel deliveries never reuse a version)
         if: github.event_name == 'pull_request' && github.base_ref != 'main'
@@ -286,7 +295,7 @@ cat <<'YML'
 
       - name: keep logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: devpilot-logs
           path: .devpilot/logs/
@@ -343,7 +352,7 @@ if [ "$DOTNET" = 1 ]; then cat <<YML
         workingDirectory: $SLN_DIR
         displayName: build (.NET)
 $(hook_file before-dotnet-tests.azure.yml)
-      - script: dotnet test --configuration Release --no-build --logger "trx;LogFileName=results.trx"
+      - script: dotnet test --configuration Release --no-build$DOTNET_LOGGER
         workingDirectory: $SLN_DIR
 $(dotnet_test_env "        ")
         displayName: tests (.NET · xUnit + Testcontainers SQL Server)
@@ -364,7 +373,7 @@ if [ "$PYTHON" = 1 ]; then cat <<YML
           python -m pip install --upgrade pip
           $PY_INSTALL
           [ -f requirements-dev.txt ] && pip install -r requirements-dev.txt || true
-          pip install pytest pytest-asyncio httpx$PY_RUFF_PKG
+          pip install pytest pytest-asyncio httpx pip-audit$PY_RUFF_PKG
         workingDirectory: $PY_DIR
         displayName: pip install (Python)
 YML
@@ -399,7 +408,7 @@ cat <<'YML'
       - script: STRICT=1 bash scripts/test-guard.sh "origin/${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}"
         condition: eq(variables['Build.Reason'], 'PullRequest')
         displayName: test-guard — every changed source file has a covering test
-      - script: STRICT=1 bash scripts/audit.sh
+      - script: bash scripts/audit.sh --install-tools && STRICT=1 bash scripts/audit.sh
         displayName: dependency audit — no new high/critical CVEs
       - script: bash scripts/version.sh verify --ref "origin/${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}"
         condition: and(eq(variables['Build.Reason'], 'PullRequest'), ne(variables['System.PullRequest.TargetBranch'], 'refs/heads/main'))
@@ -445,7 +454,7 @@ cd_build_script() {
 github_cd_yml() {
 cat <<YML
 # Generated by devpilot (scripts/generate-ci.sh) — build once, promote the same artifact.
-#   $BASE → DEV · release/* → SIT → UAT (approval) → PRD (approval) · hotfix/* → SIT → PRD (approval)
+#   $BASE → DEV · release/* → SIT → UAT (approval) → PRD (approval) · hotfix/* → the same
 #   Run manually on a tag (e.g. v1.4.0) with an environment → redeploy / roll back that environment.
 # Environments + approvals: bash scripts/setup-environments.sh
 # Per environment: secret DEPLOY_HOOK (or deploy/deploy.sh from scripts/deploy-init.sh + its settings)
@@ -467,30 +476,33 @@ concurrency:
   group: devpilot-cd-\${{ github.ref }}
   cancel-in-progress: false   # never cancel a deployment half-way
 
+permissions:
+  contents: read   # deployments use the environment's secrets, not this token
+
 jobs:
   build:
     runs-on: $RUNS_ON
     outputs:
       version: \${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0   # tags: db-package.sh diffs migrations against the previous release
       - id: version
         run: echo "version=\$(bash scripts/version.sh current)" >> "\$GITHUB_OUTPUT"
 YML
 [ -n "$NG_DIR" ] && cat <<YML
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: $NODE_VER$NODE_CACHE
 YML
 [ "$DOTNET" = 1 ] && cat <<YML
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: $DOTNET_SDK$NUGET_CACHE
 YML
 [ "$PYTHON" = 1 ] && cat <<YML
-      - uses: actions/setup-python@v5$PY_IF
+      - uses: actions/setup-python@v7$PY_IF
         with:
           python-version: "$PY_VER"$PY_VENV
 YML
@@ -498,7 +510,7 @@ cat <<YML
       - name: build once (web + api + db script)
         run: |
 $(cd_build_script | sed 's/^/          /')
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: app
           path: out/
@@ -509,9 +521,9 @@ YML
   gh_deploy_job sit  "build" \
     "needs.build.result == 'success' && ((github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/hotfix/'))) || inputs.environment == 'sit')"
   gh_deploy_job uat  "[build, sit]" \
-    "!cancelled() && needs.build.result == 'success' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') && needs.sit.result == 'success') || inputs.environment == 'uat')"
+    "!cancelled() && needs.build.result == 'success' && ((github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/hotfix/')) && needs.sit.result == 'success') || inputs.environment == 'uat')"
   gh_deploy_job prd  "[build, sit, uat]" \
-    "!cancelled() && needs.build.result == 'success' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') && needs.uat.result == 'success') || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/hotfix/') && needs.sit.result == 'success') || inputs.environment == 'prd')"
+    "!cancelled() && needs.build.result == 'success' && ((github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/hotfix/')) && needs.uat.result == 'success') || inputs.environment == 'prd')"
 }
 
 # Settings the deploy templates read (scripts/deploy-init.sh) — passed to every deploy step;
@@ -533,8 +545,8 @@ cat <<YML
       name: $e
       url: \${{ vars.FRONTEND_URL }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: app
           path: out/
@@ -552,7 +564,7 @@ YML
 azure_cd_yml() {
 cat <<YML
 # Generated by devpilot (scripts/generate-ci.sh) — build once, promote the same artifact.
-#   $BASE → DEV · release/* → SIT → UAT (approval) → PRD (approval) · hotfix/* → SIT → PRD (approval)
+#   $BASE → DEV · release/* → SIT → UAT (approval) → PRD (approval) · hotfix/* → the same
 #   Run manually on a tag with "environment" set → redeploy / roll back that one environment.
 # Environments + approvals + this pipeline: bash scripts/setup-environments.sh
 # Variables (pipeline or library group): DEPLOY_HOOK_<ENV> (secret), <ENV>_API_URL, <ENV>_FRONTEND_URL,
@@ -613,9 +625,9 @@ YML
   az_stage SIT sit "Build" \
     "and($OK, or(and($AUTO, or($REL, $HOT)), eq('\${{ parameters.environment }}', 'sit')))"
   az_stage UAT uat "[Build, SIT]" \
-    "and($OK, or(and($AUTO, $REL, in(dependencies.SIT.result, 'Succeeded')), eq('\${{ parameters.environment }}', 'uat')))"
+    "and($OK, or(and($AUTO, or($REL, $HOT), in(dependencies.SIT.result, 'Succeeded')), eq('\${{ parameters.environment }}', 'uat')))"
   az_stage PRD prd "[Build, SIT, UAT]" \
-    "and($OK, or(and($AUTO, $REL, in(dependencies.UAT.result, 'Succeeded')), and($AUTO, $HOT, in(dependencies.SIT.result, 'Succeeded')), eq('\${{ parameters.environment }}', 'prd')))"
+    "and($OK, or(and($AUTO, or($REL, $HOT), in(dependencies.UAT.result, 'Succeeded')), eq('\${{ parameters.environment }}', 'prd')))"
 }
 
 az_stage() {  # az_stage <STAGE> <env> <dependsOn> <condition>

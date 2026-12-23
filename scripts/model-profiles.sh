@@ -32,8 +32,8 @@ ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 CONFIG="$ROOT/project.config.md"
 
 # ── Claude model ids (single source of truth) ──────────────────────────────────
-CL_OPUS="claude-opus-5-5"
-CL_SONNET="claude-sonnet-5-5"
+CL_OPUS="claude-opus-5-6"
+CL_SONNET="claude-sonnet-5-6"
 CL_HAIKU="claude-haiku-5-5"
 
 # ── Claude profile → tier + orchestrator models ────────────────────────────────

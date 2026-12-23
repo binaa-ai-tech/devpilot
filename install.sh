@@ -343,13 +343,35 @@ ensure_permissions() {
        .permissions = (.permissions // {})
        | ((.permissions.ask // []) + (.permissions.deny // [])) as $held
        | .permissions.allow = (((.permissions.allow // []) + (($d[0].permissions.allow // []) - $held)) | unique)
-       | .permissions.ask   = (((.permissions.ask // [])   + ($d[0].permissions.ask // []))   | unique)' \
+       | .permissions.ask   = (((.permissions.ask // [])   + ($d[0].permissions.ask // []))   | unique)
+       | .permissions.allow as $ours
+       | .permissions.deny  = (((.permissions.deny // [])  + (($d[0].permissions.deny // []) - $ours)) | unique)' \
        .claude/settings.json > "$tmp" 2>/dev/null; then
     if ! cmp -s "$tmp" .claude/settings.json; then
       mv "$tmp" .claude/settings.json; info "Permission rules merged into .claude/settings.json (fewer prompts; deploys still ask)"
     fi
   fi
   rm -f "$src" "$tmp"
+}
+
+# Bring DevPilot's own hook entries up to date (recognised by their exact old command): run from
+# the project root whatever the current directory is, with a timeout, and let the scope hook see
+# Bash and notebook edits too. Hooks the team wrote or changed are left alone.
+ensure_hooks() {
+  [ -f .claude/settings.json ] && command -v jq >/dev/null 2>&1 || return 0
+  keep_local .claude/settings.json && return 0
+  local tmp; tmp=$(mktemp)
+  if jq '
+      def own: {"bash scripts/session-start.sh": 60, "bash scripts/scope-hook.sh": 10, "bash scripts/usage-hook.sh": 30};
+      def modern: (.command // "") as $c
+        | if own[$c] then .timeout = (.timeout // own[$c]) | .command = ("bash \"$CLAUDE_PROJECT_DIR\"/" + ($c | ltrimstr("bash "))) else . end;
+      if .hooks then .hooks |= with_entries(.value |= map(
+        (if .matcher == "Edit|Write|MultiEdit" and any(.hooks[]?; (.command // "") == "bash scripts/scope-hook.sh")
+         then .matcher = "Edit|Write|NotebookEdit|Bash" else . end)
+        | if .hooks then .hooks |= map(modern) else . end)) else . end' .claude/settings.json > "$tmp" 2>/dev/null; then
+    if ! cmp -s "$tmp" .claude/settings.json; then mv "$tmp" .claude/settings.json; info "DevPilot hooks in .claude/settings.json updated (project path, timeouts, Bash edits)"; fi
+  fi
+  rm -f "$tmp"
 }
 
 # Add the token-usage hook to an existing .claude/settings.json (never overwrites anything).
@@ -378,8 +400,8 @@ run_update() {
   PROMPT_TEAM="ba-agent.md lead-plan.md lead-review.md frontend-agent.md dotnet-agent.md python-agent.md qa-agent.md"
   TEMPLATE_TEAM="requirements.md implementation-plan.md qa-report.md review-report.md adr.md domain-model.md bug-report.md item-brief.md"
   CMDS="dp-deliver.md dp-plan.md dp-spec.md dp-sprint.md dp-build.md dp-test.md dp-pr.md dp-release.md dp-hotfix.md dp-status.md dp-setup.md"
-  AGENTS_LIST="team-lead.md team-ba.md team-frontend.md team-dotnet.md team-python.md team-qa.md"
-  SCRIPTS="git-flow.sh resolve-model.sh model-profiles.sh checkpoint.sh devpilot-config.sh devpilot-lib.sh tracker.sh jira.sh azdo.sh github.sh git-host.sh version.sh close-delivery.sh open-pr.sh scope.sh scope-guard.sh test-guard.sh run-tests.sh generate-ci.sh protect-branches.sh notify.sh session-start.sh doctor.sh status.sh audit.sh changelog.sh rollback.sh metrics.sh scope-hook.sh install-git-hooks.sh deploy.sh smoke.sh setup-environments.sh db-package.sh usage-hook.sh deploy-init.sh generate-project-index.sh generate-backlog-index.sh md-to-adf.sh sync-egm.sh verify.sh rules-guard.sh reliability.sh commit-gate.sh review-metrics.sh"
+  AGENTS_LIST="team-lead.md team-ba.md team-frontend.md team-dotnet.md team-python.md team-qa.md review-correctness.md review-security.md review-design.md review-verifier.md"
+  SCRIPTS="git-flow.sh resolve-model.sh model-profiles.sh checkpoint.sh devpilot-config.sh devpilot-lib.sh tracker.sh jira.sh azdo.sh github.sh git-host.sh version.sh close-delivery.sh open-pr.sh scope.sh scope-guard.sh test-guard.sh run-tests.sh generate-ci.sh protect-branches.sh notify.sh session-start.sh doctor.sh status.sh audit.sh changelog.sh rollback.sh metrics.sh scope-hook.sh install-git-hooks.sh deploy.sh smoke.sh setup-environments.sh db-package.sh usage-hook.sh deploy-init.sh generate-project-index.sh generate-backlog-index.sh md-to-adf.sh sync-egm.sh verify.sh rules-guard.sh reliability.sh commit-gate.sh review-metrics.sh review.sh"
 
   info "Refreshing .devpilot/rules..."
   refresh ".devpilot/rules.md" ".devpilot/rules.md"
@@ -393,6 +415,8 @@ run_update() {
   retire .devpilot/prompts/6-env-diff.md   # v6.0: folded into the self-heal skill
   for f in $TEMPLATE_TEAM;   do refresh ".devpilot/templates/team/$f" ".devpilot/templates/team/$f"; done
   refresh ".devpilot/templates/changelog-entry.md" ".devpilot/templates/changelog-entry.md"
+  refresh ".devpilot/templates/REVIEW.md" ".devpilot/templates/REVIEW.md"
+  refresh ".devpilot/templates/REVIEW.md" "REVIEW.md"   # yours once edited
   mkdir -p .devpilot/templates/deploy
   for f in appservice.sh iis.sh kubernetes.sh db.sh; do refresh ".devpilot/templates/deploy/$f" ".devpilot/templates/deploy/$f"; done
   install_skills
@@ -441,6 +465,7 @@ run_update() {
   [ -f project.config.md ] && bash scripts/model-profiles.sh sync-agents 2>/dev/null || true
 
   ensure_usage_hook
+  ensure_hooks
   ensure_permissions
   # Refresh the git hooks (commit-msg gains the Verified: trailer check — observe mode by default).
   [ -d .git/hooks ] && { bash scripts/install-git-hooks.sh >/dev/null 2>&1 && info "Git hooks refreshed (Conventional Commits + Verified: trailer, gate: $(bash scripts/commit-gate.sh mode 2>/dev/null))"; }
@@ -543,17 +568,17 @@ DETECT_INTEGRATION="none"
 if [ -f "angular.json" ] || \
    grep -q '"@angular/core"' package.json 2>/dev/null || \
    grep -q '"@nx/angular"' package.json 2>/dev/null || \
-   find . -maxdepth 4 -name "angular.json" 2>/dev/null | grep -q .; then
+   [ -n "$(find . -maxdepth 4 -name "angular.json" 2>/dev/null)" ]; then
                                                              DETECT_FRONTEND="angular";  echo "  ✅ Angular"
 elif [ -f "package.json" ]; then
   warn "package.json found but no Angular — DevPilot's frontend skills target Angular; frontend agent left off"
 fi
 
-if find . -maxdepth 4 -not -path '*/node_modules/*' \( -name "*.sln" -o -name "*.slnx" -o -name "*.csproj" \) 2>/dev/null | grep -q .; then
+if [ -n "$(find . -maxdepth 4 -not -path '*/node_modules/*' \( -name "*.sln" -o -name "*.slnx" -o -name "*.csproj" \) 2>/dev/null)" ]; then
   DETECT_BACKEND="dotnet"; echo "  ✅ .NET"
 elif [ -f "requirements.txt" ] || [ -f "pyproject.toml" ] || \
-     find . -maxdepth 3 -not -path '*/node_modules/*' -not -path '*/.venv/*' \
-       \( -name "requirements.txt" -o -name "pyproject.toml" \) 2>/dev/null | grep -q .; then
+     [ -n "$(find . -maxdepth 3 -not -path '*/node_modules/*' -not -path '*/.venv/*' \
+       \( -name "requirements.txt" -o -name "pyproject.toml" \) 2>/dev/null)" ]; then
   DETECT_BACKEND="python"; echo "  ✅ Python"
 elif [ -f "go.mod" ] || [ -f "pom.xml" ]; then
   warn "unsupported backend found — DevPilot's backend skills target .NET and Python; backend agent left off"
@@ -561,9 +586,9 @@ fi
 
 # Scan deeper than the backend probe: EF Core / monorepo migrations often nest
 # (e.g. apps/api/Infrastructure/Data/Migrations = depth 5). Skip build/dep noise.
-if find . -maxdepth 7 \
+if [ -n "$(find . -maxdepth 7 \
      -not -path '*/node_modules/*' -not -path '*/bin/*' -not -path '*/obj/*' -not -path '*/.git/*' \
-     \( -iname "*.sql" -o -iname "*migration*" \) 2>/dev/null | grep -q .; then
+     \( -iname "*.sql" -o -iname "*migration*" \) 2>/dev/null)" ]; then
   DETECT_DB="sqlserver"; echo "  ✅ Database migrations detected"
 fi
 
@@ -611,7 +636,7 @@ fi
 section "STEP 4/6 · Claude model assignment"
 
 # NOTE: profile mappings mirror scripts/model-profiles.sh — keep them in sync.
-CL_OPUS="claude-opus-5-5"; CL_SONNET="claude-sonnet-5-5"; CL_HAIKU="claude-haiku-5-5"
+CL_OPUS="claude-opus-5-6"; CL_SONNET="claude-sonnet-5-6"; CL_HAIKU="claude-haiku-5-5"
 
 CL_POWER="$CL_OPUS"; CL_STANDARD="$CL_SONNET"; CL_LITE="$CL_HAIKU"
 CODING_PROFILE="auto"
@@ -893,7 +918,7 @@ else
   REMOTE_URL=$(git config --get remote.origin.url 2>/dev/null || true)
   if [ -n "$REMOTE_URL" ]; then
     SLUG=$(printf '%s' "$REMOTE_URL" | sed -E 's#^.*[:/]([^/]+/[^/]+)$#\1#; s/\.git$//')
-    if printf '%s' "$SLUG" | grep -q '/'; then
+    if [[ "$SLUG" == */* ]]; then
       CFG_GH_ORG="${SLUG%%/*}"
       CFG_GH_REPO="${SLUG##*/}"
     fi
@@ -985,6 +1010,7 @@ for f in requirements.md implementation-plan.md qa-report.md review-report.md ad
 done
 
 fetch ".devpilot/templates/changelog-entry.md" ".devpilot/templates/changelog-entry.md"
+fetch ".devpilot/templates/REVIEW.md" ".devpilot/templates/REVIEW.md"
 
 mkdir -p .devpilot/templates/deploy
 for f in appservice.sh iis.sh kubernetes.sh db.sh; do
@@ -1003,7 +1029,7 @@ for f in dp-deliver.md dp-plan.md dp-spec.md dp-sprint.md dp-build.md dp-test.md
   fetch ".claude/commands/$f" ".claude/commands/$f"
 done
 
-for f in team-lead.md team-ba.md team-frontend.md team-dotnet.md team-python.md team-qa.md; do
+for f in team-lead.md team-ba.md team-frontend.md team-dotnet.md team-python.md team-qa.md review-correctness.md review-security.md review-design.md review-verifier.md; do
   fetch ".claude/agents/$f" ".claude/agents/$f"
 done
 
@@ -1014,6 +1040,7 @@ if [ ! -f ".claude/settings.json" ]; then
 else
   info ".claude/settings.json exists — to enable the warm-up hook, add a SessionStart entry running: bash scripts/session-start.sh"
   ensure_usage_hook
+  ensure_hooks
   ensure_permissions
 fi
 
@@ -1021,6 +1048,11 @@ fi
 if [ ! -f "CLAUDE.md" ]; then
   fetch "CLAUDE.md" "CLAUDE.md"
   info "CLAUDE.md created"
+fi
+# REVIEW.md — what a code review of this project looks for (never clobber)
+if [ ! -f "REVIEW.md" ]; then
+  fetch ".devpilot/templates/REVIEW.md" "REVIEW.md"
+  info "REVIEW.md created — edit it: what counts as Important in this project"
 fi
 
 # scripts/
@@ -1030,7 +1062,7 @@ for f in git-flow.sh resolve-model.sh model-profiles.sh checkpoint.sh \
           open-pr.sh scope.sh scope-guard.sh test-guard.sh run-tests.sh generate-ci.sh protect-branches.sh notify.sh session-start.sh \
           doctor.sh status.sh audit.sh changelog.sh rollback.sh metrics.sh scope-hook.sh install-git-hooks.sh \
           deploy.sh smoke.sh setup-environments.sh db-package.sh usage-hook.sh deploy-init.sh \
-          generate-project-index.sh generate-backlog-index.sh md-to-adf.sh sync-egm.sh verify.sh rules-guard.sh reliability.sh commit-gate.sh review-metrics.sh; do
+          generate-project-index.sh generate-backlog-index.sh md-to-adf.sh sync-egm.sh verify.sh rules-guard.sh reliability.sh commit-gate.sh review-metrics.sh review.sh; do
   fetch "scripts/$f" "scripts/$f"
   chmod +x "scripts/$f" 2>/dev/null || true
 done
@@ -1120,8 +1152,8 @@ versioning:
 
 ## Pricing — optional: USD per million tokens "input/output" → cost per delivery in /dp-status metrics
 pricing:
-  claude-opus-5-5: ""
-  claude-sonnet-5-5: ""
+  claude-opus-5-6: ""
+  claude-sonnet-5-6: ""
   claude-haiku-5-5: ""
 
 ## CI runner — label for the generated GitHub workflows' runs-on

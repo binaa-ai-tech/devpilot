@@ -3,7 +3,7 @@
 DevPilot ships Google's [Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model)
 (EGM, Apache-2.0, Copyright Google LLC) as a vendored copy, so every DevPilot project gets
 spec-driven design review without installing a plugin. `UPSTREAM` records the exact version;
-`bash scripts/sync-egm.sh` refreshes it. This file is DevPilot's and is never overwritten by
+`bash scripts/sync-egm.sh` restores the pinned release and `--latest` says whether a newer one is out. This file is DevPilot's and is never overwritten by
 the sync.
 
 **The idea.** The *Elephant* (the main session, with full project context) drafts the spec. The
@@ -18,10 +18,14 @@ This overrides `docs/claude.md` (which describes the `claude plugin install egm@
 | Plugin install (`docs/claude.md`) | DevPilot vendored copy |
 |---|---|
 | Root is `${CLAUDE_PLUGIN_ROOT}` in the plugin cache | Root is **`.devpilot/egm`** in the project. Resolve `agents/`, `resources/`, `docs/` against it; resolve a skill's `references/` against that skill's folder. Pass reviewers **absolute** paths: `$(git rev-parse --show-toplevel)/.devpilot/egm/...`. |
-| Commands `/egm:egm-<skill>` | **`/dp-spec <skill>`** (`brainstorm`, `draft`, `review`, `resolve`, `bootstrap`, `drift-report`). To run a skill from inside another, read `.devpilot/egm/skills/egm-<skill>/SKILL.md` and follow it in the same thread — never the `Skill` tool. |
+| Commands `/egm:egm-<skill>` | **`/dp-spec <skill>`** (`brainstorm`, `draft`, `review`, `resolve`, `lite`, `bootstrap`, `drift-report`). To run a skill from inside another, read `.devpilot/egm/skills/egm-<skill>/SKILL.md` and follow it in the same thread — never the `Skill` tool. |
 | Reviewer agents `egm:egm-<name>` | Project agents **`egm-<name>`** in `.claude/agents/` (read-only tools, `omitClaudeMd: true`). |
 | Read-permission rules for the plugin cache | Not needed: personas and standards are project files. |
 | Artifacts go to the working directory | Artifacts go to **`docs/specs/<SLUG>/`** (the `EGM artifact directory:` line `/dp-spec` passes in its prompt; `CLAUDE.md` sets `docs/specs` as the default). |
+
+`egm-lite` (0.2.0) is for a person at the keyboard: it stops after every phase. Autonomous commands never
+use it — a small Story there goes straight to `/dp-build`, whose code review is already Goldfish. Its `exec`
+phase edits code, so run it on a feature branch, never on `develop`.
 
 Everything else in EGM applies unchanged: sequential review stages 5 → 6 → 7 → 8 → 9, reviewers
 parallel only within a stage, 🔴 Blocker / 🟡 Major / 🟢 Nit findings, and a reviewer that cannot

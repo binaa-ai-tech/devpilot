@@ -4,6 +4,68 @@ All notable changes to DevPilot. Versions follow [SemVer](https://semver.org); e
 section becomes the GitHub Release notes when the `vx.y.z` tag is pushed
 (`.github/workflows/release.yml`).
 
+## [6.4.0] — 2026-12-22
+
+### Read before you update
+- **`STRICT=1 audit.sh` now fails (exit 2) when a scan could not run.** Before, a missing tool or an
+  unreadable result passed. Install `pip-audit` for Python projects, and re-run
+  `bash scripts/generate-ci.sh --force` so CI installs it.
+- **`test-guard.sh` is stricter.** A test covers a file only when it is named after it exactly or really
+  imports it. Files that passed by a similar name will now show up: add the test, or an entry with a reason in
+  `scripts/test-guard.exempt` (a person then merges that PR).
+- **More lands on a person's desk.** A PR that edits a rule, a gate, a workflow, `.npmrc`, `.gitattributes` or
+  `test-guard.exempt` is opened but not merged automatically. That includes a hotfix. A PR whose head is no longer
+  the reviewed commit is not merged either. Auto-merge that is already armed does not look again: disarm it before
+  a new push. The scripts switch it off when they see that the head has moved.
+- **Hotfixes now go through UAT** (one quick check of the fix). Existing pipelines keep the old SIT → PRD
+  road until you run `bash scripts/generate-ci.sh --force`. A hotfix uses the files of the tag it starts from, so
+  the new road and the new review apply once a release that contains 6.4.0 is live.
+- **New prompts.** Only `feature/`, `hotfix/`, `release/` and `claude/` branches are pushed without a question (an
+  existing `settings.json` keeps its own `git push -u origin *` until you remove it). Running an arbitrary
+  command through `run-tests.sh cmd` and pushing to `main` / `develop` or with force now ask first or are
+  denied. If your base branch has another name, add the same `ask` rules for it. A rule your team already
+  put under `ask` or `deny` stays.
+- The generated workflows use Node 24 actions: a self-hosted runner must be on a current version.
+
+### Added
+- **Independent code review.** The session that builds a change no longer reviews it. `review.sh packet`
+  gives fresh, read-only reviewers the diff, the spec and the base branch's rules, and nothing else:
+  `review-correctness`, `review-security` and `review-design`. `review-verifier` then tries to disprove
+  each finding. A small, ordinary change gets one reviewer; a large or sensitive one gets all three.
+  `review.sh gate` accepts an approval only for exactly the code that was reviewed, and only the report that
+  was sealed where the review ran: one that arrives inside a PR, or was edited there, does not count.
+- **`REVIEW.md`** in the repo root: what counts as Important in your project, and what never to report.
+- **Elephant-Goldfish 0.2.0**, pinned to a reviewed commit, with `/dp-spec lite` for one small change.
+  `sync-egm.sh --latest` says whether a newer release is out.
+- **Skill evaluations** (`tests/evals`): planted bugs the reviewers must find, and correct changes they must
+  leave alone.
+- Descriptions and argument hints on all 11 commands. `/dp-release` and `/dp-hotfix` start only when a
+  person types them.
+- `security-scan` covers SSRF, path traversal, unsafe deserialization, CI workflows and AI features.
+  `python-api` covers prompt injection and tool permissions.
+
+### Changed
+- Hotfixes branch from the **deployed tag** (`git-flow.sh hotfix-start <ticket> <slug> [tag]`), not from
+  `main`, which can hold work that is not live yet. The new tag is the hotfix's own commit, so a release that was
+  rolled back does not return with it.
+- Accessibility target: **WCAG 2.2 AA**. ProblemDetails: RFC 9457. Models: Opus 5.6 and Sonnet 5.6.
+- Simple tasks (a typo, a label) now resolve to the `lite` model tier, as documented. A task that names
+  sign-in, money, customer data, a database or an API stays on `standard`.
+- GitHub workflows, DevPilot's and the generated ones, use current action versions and a read-only token.
+- `dotnet-testing` and the generated CI handle Microsoft.Testing.Platform as well as VSTest.
+
+### Fixed
+- `audit.sh` missed vulnerable projects in a monorepo (deep folders, projects outside the solution, packages
+  outside the workspaces), read a failed scan as a clean one, and could be switched off by `offline=true` in `.npmrc`.
+- The rules guard did not see edits made through a shell command or to several files that decide a merge. A check
+  that was renamed, or a file with a non-ASCII name, slipped past it and past the test guard. It said OK when it had
+  no base branch to compare with.
+- The test guard skipped files that were staged but not committed.
+- Hooks failed when Claude Code was started in a subfolder.
+- `sync-egm.sh` failed since upstream moved its files.
+- `doctor.sh` called `claude-sonnet-5` retired; it still runs.
+- Files that contradicted each other on hotfixes, sizing, tracker comments, OnPush and test exemptions.
+
 ## [6.3.1] — 2026-11-19
 
 ### Fixed

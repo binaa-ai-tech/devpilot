@@ -38,7 +38,7 @@ tasks() {
   echo "  Work items       : $total"
   echo "  In progress      : $inprog"
   echo "  Done             : $done_n"
-  if printf '%s' "$cmds" | grep -q .; then
+  if grep -q . <<< "$cmds"; then
     echo "  By command:"
     printf '%s' "$cmds" | grep -v '^$' | sort | uniq -c | sort -rn | sed 's/^/    /'
   fi
@@ -81,7 +81,7 @@ usage() {
     fi
     printf '  %-14s %-28s %12s %10s %12s %11s %9s\n' "$k" "$m" "$i" "$o" "$cr" "$cw" "$cost"
   done <<< "$rows"
-  [ "$priced" = 0 ] && echo "  (cost: add prices to project.config.md → pricing, e.g.  claude-sonnet-5-5: \"<in>/<out>\")"
+  [ "$priced" = 0 ] && echo "  (cost: add prices to project.config.md → pricing, e.g.  claude-sonnet-5-6: \"<in>/<out>\")"
 }
 
 case "$MODE" in

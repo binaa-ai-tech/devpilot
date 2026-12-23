@@ -8,8 +8,8 @@ user-invocable: false
 ---
 # Angular Testing — fast unit and component tests with Vitest
 
-Load this **when writing or fixing Angular specs.** Default runner is **Vitest** (the Angular 21
-default via `ng test`); keep Jasmine/Karma only if the repo already uses it — never mix runners.
+Load this **when writing or fixing Angular specs.** Default runner is **Vitest** (what `ng test` runs
+since Angular 21); keep Jasmine/Karma only if the repo already uses it — never mix runners.
 
 ## What to test where
 | Unit | Test | Layer |

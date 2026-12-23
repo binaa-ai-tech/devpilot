@@ -6,14 +6,14 @@
 
 You write what you need in one sentence. DevPilot plans it, writes the code, tests it, reviews it, and merges it.
 
-[![Version](https://img.shields.io/badge/version-6.3.1-blue.svg)](VERSION)
+[![Version](https://img.shields.io/badge/version-6.4.0-blue.svg)](VERSION)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Runs on](https://img.shields.io/badge/runs%20on-Claude%20Code-7c3aed.svg)](#what-you-need)
 [![Stack](https://img.shields.io/badge/stack-Angular%20%7C%20.NET%20%7C%20Python%20%7C%20SQL%20Server-orange.svg)](#what-you-need)
 [![Trackers](https://img.shields.io/badge/trackers-Jira%20%7C%20Azure%20DevOps%20%7C%20GitHub-0052cc.svg)](#connect-jira-azure-devops-or-github)
 
-**New in 6.0:** Elephant-Goldfish spec review — fresh reviewers with no memory must understand a spec
-before any code is written (`/dp-spec`). Plus .NET 10 and Angular 22 defaults and Claude Sonnet 5.5 / Haiku 5.5.
+**New in 6.4:** independent code review — fresh reviewers who did not write the code check every change, and a
+second step removes false alarms. Plus stricter safety gates, Elephant-Goldfish 0.2.0 and WCAG 2.2.
 [What changed →](CHANGELOG.md)
 
 </div>
@@ -33,7 +33,7 @@ That one command does what a full team does:
 1. **Plans**: writes the user story and acceptance criteria, and checks your tracker (Jira, Azure DevOps or GitHub Issues), including existing child tasks, so nothing is created twice. Medium and large stories then face **Elephant-Goldfish** reviewers: fresh AI agents with no memory of the conversation must understand the spec from the page alone, or it gets fixed before any code.
 2. **Builds**: a .NET (or Python) developer agent writes the API and database changes; an Angular developer agent writes the UI.
 3. **Tests**: writes and runs unit tests, API tests on a real SQL Server, and browser (UI) tests.
-4. **Reviews**: checks code quality, security, performance, and missing tests.
+4. **Reviews**: independent reviewers that did not write the code check correctness, security and design; a second agent tries to disprove each finding, so you only see real ones.
 5. **Versions and merges**: bumps the version (`1.4.0` → `1.5.0`), opens a pull request into `develop`, and merges it once every check is green.
 6. **Closes**: marks the tickets Done and closes the Epic and the sprint once they're finished, then switches you back to `develop`.
 
@@ -183,7 +183,7 @@ You never call the AI agents directly. The commands start them for you.
 | Technical plan | `docs/plans/<name>.md` |
 | Test results | `docs/qa/<name>.md` |
 | Proof it runs (screenshots + report) | `docs/tasks/<TICKET>-evidence/verify-report.md` |
-| Code review | the pull request description |
+| Code review | `docs/reviews/<name>.md`, linked in the pull request |
 
 ---
 
@@ -286,7 +286,7 @@ Code is merged only when all of these pass. The AI never skips them.
 - ✅ No security problems, such as SQL injection, missing permission checks, secrets in code, or vulnerable packages.
 - ✅ No breaking API change without a new version.
 - ✅ The change was run: the features it touches passed in a real browser, with screenshots (`scripts/verify.sh`).
-- ✅ Code review has no blocking (🔴 Important) issues. Rules are read from `develop`, never from the change itself;
+- ✅ Independent reviewers approved this exact code (`review.sh gate`): no open 🔴 Important issue, nothing changed since. Rules are read from `develop`, never from the change itself;
   a change that edits the rules, skills, gate scripts or CI is flagged for a human and never auto-merged (`scripts/rules-guard.sh`).
 - ✅ Every reliability-checklist item the diff triggers (migration, auth, money, time zones, …) is answered with evidence
   (`.devpilot/reliability-checklist.md`, `scripts/reliability.sh`).
@@ -343,7 +343,7 @@ Environment variables always win, which is what CI uses.
 
 ```yaml
 pricing:
-  claude-sonnet-5-5: "<input>/<output>"   # USD per million tokens, from your Anthropic price sheet
+  claude-sonnet-5-6: "<input>/<output>"   # USD per million tokens, from your Anthropic price sheet
 ```
 
 **Claude models.** DevPilot picks the model for each task:
@@ -403,6 +403,23 @@ you only use the 11 `/dp-*` commands. Your team can edit a skill to match its ow
 keeps an edited skill as it is (and so misses DevPilot's changes to it), so rules that should keep
 receiving updates are better kept in a skill with a different name.
 
+### Independent code review
+
+The session that wrote the code never approves it. `scripts/review.sh packet` puts the diff, the spec and
+the rules (from `develop`, not from the change) in one folder; reviewers that know nothing else read it:
+
+| Agent | Asks |
+|-------|------|
+| `review-correctness` | Does it do what the acceptance criteria say, for every real input? |
+| `review-security` | What can someone do with this that they must not? |
+| `review-design` | Right place, simple enough, within the project's rules? |
+| `review-verifier` | Is each finding true? Tries to disprove it before you see it. |
+
+Small changes (≤ 5 files and ≤ 150 lines, nothing sensitive) get one reviewer; everything else gets all three.
+Findings are 🔴 Important (blocks), 🟡 Nit or 🟣 Pre-existing. The approval holds for one commit:
+`review.sh gate` fails when source changes after it. Put what *your* project cares about in **`REVIEW.md`** —
+Claude Code's own `/code-review` reads the same file.
+
 ### Elephant-Goldfish spec review
 
 DevPilot includes Google's [Elephant-Goldfish Model](https://github.com/google/elephant-goldfish-model)
@@ -414,7 +431,8 @@ If they can't understand the spec from the page alone, the implementing agent wo
 
 `/dp-plan` and `/dp-deliver` run it for medium and large stories; Blockers are fixed in the spec
 (at most 2 rounds) or the story stays *needs grooming*. Run it yourself with `/dp-spec <story>`.
-Needs Claude Code 2.1.271 or later. Refresh to a newer EGM release with `bash scripts/sync-egm.sh`.
+Needs Claude Code 2.1.271 or later. DevPilot ships EGM 0.2.0, pinned to one reviewed
+commit; `bash scripts/sync-egm.sh --latest` says whether a newer release is out.
 
 ---
 
@@ -449,7 +467,7 @@ Needs Claude Code 2.1.271 or later. Refresh to a newer EGM release with `bash sc
 | API tests fail with a Docker error | Start Docker Desktop. The tests need a real SQL Server. |
 | Claude hit a usage limit in the middle of a task | Nothing is lost. Wait for the limit to reset, then run `/dp-deliver resume`. |
 | A pull request has red CI | `/dp-pr <PR number>` |
-| Test guard blocks a file that really needs no test | Explain why in the pull request description. Don't turn the check off. |
+| Test guard blocks a file that really needs no test | Add its path and a `# reason` to `scripts/test-guard.exempt`. A person then merges that pull request. A reason only in the PR text does not count. |
 | `gh` is not installed | Install it and run `gh auth login`, or use Claude Code on the web. |
 | A story stays *needs grooming* after the spec review | Open `docs/specs/<name>/review.md`, fill in what the Blockers ask for in `docs/requirements/<name>.md`, then run `/dp-spec <story>` again. |
 | Spec review is too slow or costly for a project | Set `spec_review: off` (or keep `auto`, which skips small stories). |
@@ -458,6 +476,9 @@ Needs Claude Code 2.1.271 or later. Refresh to a newer EGM release with `bash sc
 ---
 
 ## Upgrading
+
+**From 6.3:** run `bash install.sh --update`, then `bash scripts/generate-ci.sh --force`. The gates are stricter:
+read "Read before you update" in the [changelog](CHANGELOG.md) first.
 
 **From 6.2 or earlier:** run `bash install.sh --update` and commit `.devpilot/managed.sha`. These installs
 have no record of what DevPilot wrote, so this one update keeps every file that matches no DevPilot
@@ -504,7 +525,7 @@ and `versioning` from the [Configuration](#8-configuration) example.
 ```
 .claude/commands/   the 11 /dp-* commands
 .claude/agents/     team-ba · team-lead · team-frontend (Angular) · team-dotnet (.NET) · team-python (Python) · team-qa
-                    + egm-* zero-context spec reviewers (vendored from Elephant-Goldfish)
+                    + review-* independent code reviewers + egm-* zero-context spec reviewers (vendored from Elephant-Goldfish)
 .claude/skills/    26 native Claude Code skills: stack skills load on matching files,
                     the rest when a command or agent needs them (index: .claude/skills/README.md)
 .devpilot/rules/    coding rules for angular, dotnet, sqlserver

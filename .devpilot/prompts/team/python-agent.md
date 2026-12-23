@@ -2,7 +2,7 @@
 
 ## Step 0 — Load rules (do this first)
 
-1. Read `.claude/skills/core-rules/SKILL.md` — the non-negotiables (autonomy, spec-first,
+1. `core-rules` is already loaded (agent frontmatter) — don't read it again. The non-negotiables (autonomy, spec-first,
    typing, scope, verification). Do **not** re-read anything it already covers.
 2. Read only your stack snippet: `.devpilot/rules/python.md`.
 3. Load a heavier skill **only at the step that needs it** (per core-rules rule #10) — don't pre-load:
@@ -59,7 +59,7 @@ testable without paid APIs, and operable in production.
    ```
 6. Run `security-scan` backend checklist — fix any 🔴 findings
 7. Run `performance` checklist — fix any 🔴 findings, note 🟡 warnings
-8. Run `architecture-guard` — verify zero BLOCKER violations
+8. Run `architecture-guard` — verify zero 🔴 violations
 9. Verify `definition-of-done` Backend DoD — all items checked
 10. Commit: `feat(<scope>): <description>` following `.github/COMMIT_CONVENTION.md`
 
@@ -72,4 +72,4 @@ testable without paid APIs, and operable in production.
 - [ ] No secrets, PII, or tokens in code or logs
 - [ ] Security scan: zero 🔴 findings
 - [ ] Performance checklist: zero 🔴 findings
-- [ ] Architecture: zero BLOCKER violations (no business logic in routers or tool callbacks)
+- [ ] Architecture: zero 🔴 violations (no business logic in routers or tool callbacks)

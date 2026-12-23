@@ -11,7 +11,7 @@ The end-to-end SDLC contract (phases, gates, roles) lives in `.devpilot/process.
 |------|---------|------|
 | Whole team | `/dp-deliver <requirement\|KEY> [--to sit]` | **End to end** — plan → sprint → build → QA → review → version bump → PR → merge into `develop` → items, Epic & sprint closed (→ SIT). Asks only if no tracker is connected (connect or skip) or on a gray-zone dedup. `/dp-deliver resume` continues after an interruption. |
 | Product Owner / BA | `/dp-plan <requirement\|KEY>` | Dedup against the tracker + the top matches' child tasks, write Epic→Story with testable ACs. No code. |
-| Architect / BA | `/dp-spec <KEY\|slug\|brainstorm\|draft\|review\|resolve\|bootstrap\|drift-report>` | **Elephant-Goldfish** spec design + review: zero-context `egm-*` reviewers must understand and approve the spec before code (PASS / BLOCKED). No code. |
+| Architect / BA | `/dp-spec <KEY\|slug\|brainstorm\|draft\|review\|resolve\|lite\|bootstrap\|drift-report>` | **Elephant-Goldfish** spec design + review: zero-context `egm-*` reviewers must understand and approve the spec before code (PASS / BLOCKED). No code. |
 | Scrum Master | `/dp-sprint` | Group READY Stories into sprints, recommend run order. |
 | Developers | `/dp-build [sprint]` | Angular + .NET / Python agents build a sprint on one branch → one PR → `develop`. |
 | QA | `/dp-test [ui\|perf] [story\|PR\|diff]` | Cases from ACs → unit / integration / Playwright UI tests → run. |
@@ -33,7 +33,7 @@ The end-to-end SDLC contract (phases, gates, roles) lives in `.devpilot/process.
   SPRINT  → feature: own sprint · bug: active sprint · P0/P1: refused → /dp-hotfix
   BUILD   → team-dotnet (API · EF Core · OpenAPI) or team-python (FastAPI · agents) ║ team-frontend (Angular · generated client)
   QA      → Vitest · xUnit + real SQL Server · Playwright journeys + axe
-  REVIEW  → review-checklist · security · performance · test guard (strict)
+  REVIEW  → independent review-* agents (review.sh packet) → review-verifier → review.sh gate · test guard · audit (strict)
   VERSION → version.sh bump from develop (feature → minor · bug → patch)
   MERGE   → one PR "[vX.Y.Z] …" → develop (auto-merge ladder; GitHub or Azure Repos)
   CLOSE   → close-delivery.sh: items Done · Epic Done · sprint closed · back on develop
@@ -52,7 +52,7 @@ DevPilot vendors Google's Elephant-Goldfish Model in `.devpilot/egm` (Apache-2.0
 `.devpilot/egm/DEVPILOT.md`). The main session is the **Elephant** that writes the spec; the
 `egm-*` agents are the **Goldfish** — no history, no `CLAUDE.md` — and must understand the spec
 from the page alone. Rules: `.claude/skills/spec-review/SKILL.md`; switch: `spec_review` in
-`project.config.md`; refresh: `bash scripts/sync-egm.sh`.
+`project.config.md`; version: `bash scripts/sync-egm.sh --latest`.
 
 EGM artifact directory: docs/specs
 
@@ -105,7 +105,8 @@ Change with `/dp-setup models <auto|balanced|save>`. Reference: `.devpilot/confi
 - **Rules:** `.devpilot/rules.md` (router) + `.devpilot/rules/<angular|dotnet|python|sqlserver>.md`.
 - **Skills:** `.claude/skills/<name>/SKILL.md` — native Claude Code skills, hidden from the `/` menu
   (`user-invocable: false`); index in `.claude/skills/README.md`.
-- **Agents:** `.claude/agents/` — team-ba, team-lead, team-frontend, team-dotnet, team-python, team-qa
+- **Agents:** `.claude/agents/` — team-ba, team-lead, team-frontend, team-dotnet, team-python, team-qa,
+  review-correctness, review-security, review-design, review-verifier (independent code review; rules: `REVIEW.md`)
   (spawned by the commands; never called directly).
 
 ---

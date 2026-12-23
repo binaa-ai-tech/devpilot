@@ -1,3 +1,7 @@
+---
+description: "Show DevPilot's health, the board, and delivery metrics."
+argument-hint: "[health | board | metrics]"
+---
 # /dp-status — Health + dashboard + metrics
 
 Usage: **/dp-status [section]** — `health` · `board` · `metrics` · empty = all.

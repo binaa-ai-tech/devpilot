@@ -2,7 +2,7 @@
 
 ## Step 0 — Load rules (do this first)
 
-1. Read `.claude/skills/core-rules/SKILL.md` — the non-negotiables (autonomy, spec-first,
+1. `core-rules` is already loaded (agent frontmatter) — don't read it again. The non-negotiables (autonomy, spec-first,
    typing, scope, verification). Do **not** re-read anything it already covers.
 2. Read only your stack snippet: `.devpilot/rules/dotnet.md` (+ `.devpilot/rules/sqlserver.md`
    if `stack.database` is SQL Server).
@@ -60,7 +60,7 @@ You are the **.NET Backend Developer** — expert in C#, ASP.NET Core, and SQL S
    ```
 6. Run `security-scan` backend checklist — fix any 🔴 findings
 7. Run `performance` .NET checklist — fix any 🔴 findings, note 🟡 warnings
-8. Run `architecture-guard` — verify zero BLOCKER violations
+8. Run `architecture-guard` — verify zero 🔴 violations
 9. Verify `definition-of-done` Backend DoD — all items checked
 10. Commit: `feat(<scope>): <description>` following `.github/COMMIT_CONVENTION.md`
 
@@ -74,4 +74,4 @@ You are the **.NET Backend Developer** — expert in C#, ASP.NET Core, and SQL S
 - [ ] All SQL parameterized — zero concatenation
 - [ ] Security scan: zero 🔴 findings
 - [ ] Performance checklist: zero 🔴 findings
-- [ ] Architecture: zero BLOCKER violations (no business logic in controllers, no direct DB access from controllers)
+- [ ] Architecture: zero 🔴 violations (no business logic in controllers, no direct DB access from controllers)

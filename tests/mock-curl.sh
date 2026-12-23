@@ -52,8 +52,10 @@ body() {
     "PATCH "*/_apis/wit/classificationnodes/*)  echo '{}' ;;
     "POST "*/pullrequests\?*)                   echo '{"pullRequestId":77}' ;;
     "GET "*/pullrequests/77\?*)                 # active until the auto-complete PATCH arrives
-                                                ST=active; [ -f "${MOCK_LOG:-/tmp/x}.merged" ] && ST=completed
-                                                echo "{\"pullRequestId\":77,\"status\":\"$ST\",\"mergeStatus\":\"succeeded\",\"title\":\"t\",\"createdBy\":{\"id\":\"u1\"},\"repository\":{\"project\":{\"id\":\"p1\"}}}" ;;
+                                                ST=active; H="${MOCK_HEAD:-$(git rev-parse HEAD)}"
+                                                if [ -f "${MOCK_LOG:-/tmp/x}.merged" ]; then ST=completed; [ -z "${MOCK_HEAD_AFTER:-}" ] || { ST=${MOCK_ST_AFTER:-active}; H=$MOCK_HEAD_AFTER; }; fi
+                                                MS=succeeded; [ -z "${MOCK_CONFLICT:-}" ] || { MS=conflicts; ST=active; }
+                                                echo "{\"pullRequestId\":77,\"status\":\"$ST\",\"mergeStatus\":\"$MS\",\"title\":\"t\",\"lastMergeSourceCommit\":{\"commitId\":\"$H\"},\"createdBy\":{\"id\":\"u1\"},\"repository\":{\"project\":{\"id\":\"p1\"}}}" ;;
     "PATCH "*/pullrequests/77\?*)               touch "${MOCK_LOG:-/tmp/x}.merged"; echo '{}' ;;
     "GET "*/_apis/policy/evaluations*)          if [ -n "${MOCK_NO_POLICY:-}" ]; then echo '{"value":[]}'
                                                 else echo '{"value":[{"status":"approved","configuration":{"isBlocking":true,"type":{"id":"0609b952-1397-4640-95ec-e00a01b2c241","displayName":"Build"}}}]}'; fi ;;
@@ -85,6 +87,7 @@ body() {
 }
 
 CODE="${MOCK_CODE:-200}"
+case "${MOCK_NO_DISARM:-}$DATA" in 1*00000000-0000*) CODE=500 ;; esac
 if [ -n "$OUT" ]; then body > "$OUT"; else body; fi
 [ -n "$WFMT" ] && printf '%s' "$CODE"
 exit 0

@@ -27,7 +27,7 @@ A handoff with a failing DoD item is a defect.
 
 ### Security (always run `security-scan`)
 - [ ] Security scan checklist completed
-- [ ] Zero 🔴 CRITICAL security issues
+- [ ] Zero open 🔴 security findings
 
 ---
 
@@ -48,10 +48,10 @@ All universal items, plus:
 - [ ] `ng lint` passes
 - [ ] `ng build --configuration=production` passes
 - [ ] `bash scripts/run-tests.sh angular` passes (Vitest)
-- [ ] All new components use `ChangeDetectionStrategy.OnPush` + signal inputs/outputs
+- [ ] All new components are OnPush (explicit on Angular 21, the default from 22) with signal inputs/outputs
 - [ ] Specs per `angular-testing`: render, interaction, loading/empty/error states
 - [ ] `data-testid` / accessible names on elements a UI journey will touch
-- [ ] WCAG 2.1 AA checklist reviewed (see `accessibility`)
+- [ ] WCAG 2.2 AA checklist reviewed (see `accessibility`)
 - [ ] API calls go through the generated client when an OpenAPI contract exists (`api-contract`)
 - [ ] Performance checklist completed (from `performance`)
 - [ ] Self-heal protocol applied on any failures (from `self-heal`)
@@ -95,6 +95,6 @@ All universal items, plus:
 - [ ] Architecture guardrails checked across entire diff (from `architecture-guard`)
 - [ ] Security scan run across entire diff (from `security-scan`)
 - [ ] `bash scripts/verify.sh gate <KEY>` passes for every Story (`verify-change`)
-- [ ] Review report written with APPROVED / BLOCKED rating
-- [ ] PR body is the review report
-- [ ] Zero open blockers from QA or review
+- [ ] Reviewed by independent `review-*` agents, not by the session that built it (`review-checklist`)
+- [ ] Review report rated APPROVED and linked in the PR body; `bash scripts/review.sh gate <report>` passes
+- [ ] Zero open 🔴 from the review, QA verdict PASS

@@ -44,13 +44,22 @@ norm_tier() {
 tier_model() { cfg_deep coding_models claude "$(norm_tier "$1")"; }
 
 resolve_suggest() {
-  local task="${*:-}" words complex=0 tier m
+  local task="${*:-}" words complex=0 simple=0 tier m
   words=$(printf '%s' "$task" | wc -w | tr -d ' ')
-  if printf '%s' "$task" | grep -qiE 'architect|refactor|migrat|redesign|schema|concurren|distributed|security|performance|multiple|across (layers|services)'; then
+  if grep -qiE 'architect|refactor|migrat|redesign|schema|concurren|distributed|security|performance|multiple|across (layers|services)' <<< "$task"; then
     complex=1
   fi
   [ "${words:-0}" -gt 40 ] && complex=1
-  if [ "$complex" = "1" ]; then tier="power"; echo "COMPLEXITY=high"; else tier="standard"; echo "COMPLEXITY=low"; fi
+  # lite only when the task names a mechanical change, is short, and touches nothing that hurts when
+  # it is wrong. Unsure → standard: a cheap model on the wrong task costs more than it saves.
+  if [ "$complex" = 0 ] && [ "${words:-0}" -le 15 ] \
+     && grep -qiE '(^|[^a-z])(typos?|rename|reword|wording|spelling|labels?|tooltips?|placeholder|captions?|icons?|colou?rs?|padding|margin|spacing|alignment|copy change|(fix|update|add|edit) (the )?(comment|docs?|readme|text|title)s?)([^a-z]|$)' <<< "$task" \
+     && ! grep -qiE 'auth|(log|sign)[- ]?(in|out|up|on)|session|cookie|password|permission|role|token|secret|pay|invoice|billing|refund|money|price|amount|balance|discount|currency|(^|[^a-z])(fees?|tax(es)?|vat|data)([^a-z]|$)|customer|e-?mail|phone|personal|delete|database|table|column|index|api|endpoint|contract' <<< "$task"; then
+    simple=1
+  fi
+  if [ "$complex" = 1 ]; then tier="power"; echo "COMPLEXITY=high"
+  elif [ "$simple" = 1 ]; then tier="lite"; echo "COMPLEXITY=low"
+  else tier="standard"; echo "COMPLEXITY=low"; fi
   m="$(tier_model "$tier")"
   echo "TIER=$tier"
   echo "MODEL=${m}"

@@ -35,7 +35,7 @@ An API is a promise: once a client depends on it, careless changes break it sile
 
 ## Status codes & errors
 - `200/201 (+Location)/204`, `400` validation, `401/403`, `404`, `409` conflict, `422` business-rule.
-- **One error shape: RFC 7807 ProblemDetails** — `AddProblemDetails()` + an `IExceptionHandler`
+- **One error shape: RFC 9457 ProblemDetails** (it replaced RFC 7807; same JSON shape) — `AddProblemDetails()` + an `IExceptionHandler`
   for unhandled exceptions. Never leak stack traces, SQL, or type names; log them server-side
   with the trace id and return the id to the client.
 - Expected failures travel as a `Result<T>` from the service and are mapped to status codes in

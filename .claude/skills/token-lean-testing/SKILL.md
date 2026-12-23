@@ -16,7 +16,8 @@ bash scripts/run-tests.sh angular      # ng test --watch=false (Vitest)
 bash scripts/run-tests.sh dotnet       # dotnet test (quiet)
 bash scripts/run-tests.sh e2e          # playwright test --reporter=line
 bash scripts/run-tests.sh all          # every suite detected in the repo
-bash scripts/run-tests.sh cmd "<any command>"   # e.g. a build or lint step
+bash scripts/run-tests.sh build [angular|dotnet]  # lint + production build
+bash scripts/run-tests.sh cmd "<any command>"     # anything else — asks for permission, it can run any shell command
 ```
 Each prints one `✅ PASS` / `❌ FAIL` line per suite, then **only** failure lines (capped by
 `TEST_MAX_LINES`, default 40), and the path of the full log under `.devpilot/logs/`. Exit code is

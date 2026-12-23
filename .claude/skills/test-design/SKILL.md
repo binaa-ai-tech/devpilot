@@ -114,5 +114,5 @@ to ignore red.
 ## Rules
 - A green suite with no test for the new behavior is a fail.
 - Never weaken an assertion to make a test pass — fix the code.
-- A flaky test is a bug with a root cause — see **Flaky tests** below. No skip, no sleep, no retry.
+- A flaky test is a bug with a root cause — see **Flaky tests** above. No skip, no sleep, no retry.
 - `test-guard` is the mechanical enforcement of this skill at every merge gate.

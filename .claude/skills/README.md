@@ -25,7 +25,7 @@ All are `user-invocable: false` — the `/` menu shows only the `/dp-*` commands
 |-------|---------|
 | `angular-dev` | Standalone + signals + zoneless-safe components, HTTP services/interceptors, lazy routes, typed forms, i18n. |
 | `angular-testing` | Vitest + TestBed specs, `HttpTestingController`, harnesses, stubbed signal services. |
-| `accessibility` | WCAG 2.1 AA gate for UI (keyboard, labels, contrast, live regions). |
+| `accessibility` | WCAG 2.2 AA gate for UI (keyboard, focus, labels, contrast, target size, live regions). |
 
 ## .NET (Backend Developer)
 | Skill | Purpose |
@@ -59,7 +59,7 @@ All are `user-invocable: false` — the `/` menu shows only the `/dp-*` commands
 ## Review, merge & ship (Team Lead)
 | Skill | Purpose |
 |-------|---------|
-| `review-checklist` | Review order + severity tags; clean-code, refactoring, and PR-hygiene standards. |
+| `review-checklist` | The code-review standard for the independent `review-*` agents: order, what counts as a finding, labels, verdicts; clean-code + PR hygiene. |
 | `security-scan` | Threat model at design time; diff checklist incl. secrets, PII, dependencies. |
 | `definition-of-done` | Per-role DoD gate before handoff. |
 | `auto-merge` | The gate ladder + bounded fix loop a robot must pass to merge a PR. |

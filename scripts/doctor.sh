@@ -101,8 +101,8 @@ for T in power standard lite; do
   M=$(cfg_deep coding_models claude "$T")
   if [ -z "$M" ]; then
     warn "coding_models.claude.$T is empty — set it: /dp-setup models <profile>"; CL_BAD=1
-  elif ! printf '%s' "$M" | grep -qE '^claude-(opus|sonnet|haiku|fable|mythos)-[0-9a-z.-]+$'; then
-    warn "coding_models.claude.$T='$M' doesn't look like a Claude model id — typo? (e.g. claude-sonnet-5-5)"; CL_BAD=1
+  elif ! grep -qE '^claude-(opus|sonnet|haiku|fable|mythos)-[0-9a-z.-]+$' <<< "$M"; then
+    warn "coding_models.claude.$T='$M' doesn't look like a Claude model id — typo? (e.g. claude-sonnet-5-6)"; CL_BAD=1
   fi
 done
 [ "$CL_BAD" = 0 ] && ok "claude model tiers look valid"
@@ -120,7 +120,7 @@ done
 [ "$DRIFT" = 0 ] && ok "agent frontmatter matches config (models.*.tier1)"
 
 # Retired model ids still pinned (--update never rewrites project.config.md, so they linger)
-RETIRED_RE='claude-(3[-.][0-9a-z.-]*|(opus|sonnet|haiku)-[1-4]([-.][0-9a-z.-]*)?|sonnet-5)'
+RETIRED_RE='claude-(3[-.][0-9a-z.-]*|(opus|sonnet|haiku)-[1-4]([-.][0-9a-z.-]*)?)'
 OLD_IDS=$( { for T in power standard lite; do cfg_deep coding_models claude "$T"; done
              grep -A30 '^models:' project.config.md 2>/dev/null | sed -n 's/.*tier1:[[:space:]]*//p' | sed 's/#.*//' | tr -d '"'
              grep -h '^model:' .claude/agents/team-*.md 2>/dev/null | awk '{print $2}'; } \
@@ -170,7 +170,7 @@ if [ -n "$OLD_TFM" ]; then warn ".NET ${OLD_TFM% } is out of support (since 2026
 # Verify — can the change be run locally? (scripts/verify.sh, skill verify-change)
 if [ -f scripts/verify.sh ] && [ -f .claude/skills/verify-change/SKILL.md ]; then
   VCFG=$(bash scripts/verify.sh config 2>/dev/null)
-  if printf '%s\n' "$VCFG" | grep -qE '^VERIFY_(FE_URL|API_HEALTH)=.'; then ok "verify configured (start commands + health URLs)"
+  if grep -qE '^VERIFY_(FE_URL|API_HEALTH)=.' <<< "$VCFG"; then ok "verify configured (start commands + health URLs)"
   else warn "verify not configured — set verify_fe_cmd / verify_fe_url / verify_api_cmd / verify_api_health: bash scripts/devpilot-config.sh set verify_fe_url=http://localhost:4200"; fi
   case "$VCFG" in
     *"(present)"*) ok "feature map present (docs/feature-map.md)" ;;
