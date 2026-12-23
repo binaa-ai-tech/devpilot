@@ -15,6 +15,7 @@
 # A change that edits the checks that judge it (rules-guard.sh touched) is opened, never merged: a human
 # reviews it. A release branch (--merge-commit) carries work already reviewed on its way into develop.
 # What merges is the commit checked out here: when the PR's head is another one, it stays open.
+# The host compares once, when the merge is asked for. With auto-merge armed (exit 3), a later push merges too.
 # =============================================================================
 set -uo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"

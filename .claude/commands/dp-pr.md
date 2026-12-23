@@ -124,6 +124,9 @@ All ladder gates green on the **head commit** (build/tests, audit, `review.sh ga
   moment branch policies pass — `pr-complete` exit 3 means *armed, waiting on policies*: re-check
   with `azdo.sh pr-show <id>` until `STATUS=completed`. A "not mergeable" / conflicts answer is a
   red gate, not a merge.
+- **Armed is not merged.** The host compares the head once, when the merge is asked for; a later push would merge
+  unreviewed. Another push needed → disarm first (`gh pr merge <n> --disable-auto`; Azure: cancel auto-complete on the
+  PR page). Once it has merged, check that the PR's last head is the reviewed SHA; if not, tell the user at once.
 
 ## Step 4 — Close (after a confirmed merge)
 

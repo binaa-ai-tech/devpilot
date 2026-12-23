@@ -15,7 +15,8 @@ section becomes the GitHub Release notes when the `vx.y.z` tag is pushed
   `scripts/test-guard.exempt` (a person then merges that PR).
 - **More lands on a person's desk.** A PR that edits a rule, a gate, a workflow, `.npmrc`, `.gitattributes` or
   `test-guard.exempt` is opened but not merged automatically. That includes a hotfix. A PR whose head is no longer
-  the reviewed commit is not merged either.
+  the reviewed commit is not merged either. Auto-merge that is already armed does not look again: disarm it before
+  a new push.
 - **Hotfixes now go through UAT** (one quick check of the fix). Existing pipelines keep the old SIT → PRD
   road until you run `bash scripts/generate-ci.sh --force`. A hotfix uses the files of the tag it starts from, so
   the new road and the new review apply once a release that contains 6.4.0 is live.

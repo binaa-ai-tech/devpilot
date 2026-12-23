@@ -82,6 +82,20 @@ is_noise() {
     && git show "HEAD:$1" 2>/dev/null | awk 'NR <= 10 && tolower($0) ~ /generated|do not edit/ { f = 1 } END { exit !f }'   # reads to the end: head would break the pipe on a big file
 }
 
+# foreign_links <lockfile> <base ref> → what the added lines install from anywhere but the usual registries
+foreign_links() {
+  local usual='https://(registry\.npmjs\.org|registry\.yarnpkg\.com|files\.pythonhosted\.org|pypi\.org|api\.nuget\.org)' added v
+  # A sponsor or home page link installs nothing: drop that one value, never the line it stands on.
+  # JSON may write a slash as \/ and any character as \uXXXX: undo the first, report the second.
+  added=$(gd --text "$2"...HEAD -- ":(top,literal)$1" | grep '^+' | sed -E 's#\\/#/#g; s/"(url|homepage|funding)"[[:space:]]*:[[:space:]]*"[^"]*"//g')
+  {
+    grep -oE '[A-Za-z][A-Za-z+]*://[^/" ]+|(github|gitlab|bitbucket|gist):[A-Za-z0-9][^" ]*|git@[^:/" ]+:|\\u[0-9A-Fa-f]{4}' <<< "$added" | grep -vE "^$usual\$"
+    # npm also takes user/repo and https:/host: a "resolved" is a usual registry, a folder of this repository, or foreign.
+    grep -oE '"?resolved"?:?[[:space:]]*"[^"]*"' <<< "$added" | sed -E 's/^[^"]*("resolved"[^"]*)?"//; s/"$//' | grep -vE "^$usual/|://" \
+      | while IFS= read -r v; do [ -n "$v" ] && ! git cat-file -e "HEAD:${v#file:}" 2>/dev/null && printf '%s\n' "$v"; done
+  } | sort -u | tr '\n' ' '
+}
+
 cmd_packet() {
   local slug="" base="" text hosts="" touched=no specs=() ref dir files f add del lines=0 n=0 tier=single why="" rules="" r skipped="" stack=""
   while [ $# -gt 0 ]; do
@@ -114,13 +128,15 @@ cmd_packet() {
     if is_noise "$f"; then skipped="${skipped}  - $f
 "
       # A lockfile decides where code is downloaded from: show the hosts it adds.
-      # A sponsor or home page link installs nothing: drop that one value, never the line it stands on.
-      # JSON may write a slash as \/ and any character as \uXXXX: undo the first, report the second.
-      r=$(gd --text "$ref"...HEAD -- ":(top,literal)$f" | grep '^+' | sed -E 's#\\/#/#g; s/"(url|homepage|funding)"[[:space:]]*:[[:space:]]*"[^"]*"//g' \
-        | grep -oE '[A-Za-z][A-Za-z+]*://[^/" ]+|(github|gitlab|bitbucket|gist):[A-Za-z0-9][^" ]*|git@[^:/" ]+:|\\u[0-9A-Fa-f]{4}' | sort -u \
-        | grep -vE '^https://(registry\.npmjs\.org|registry\.yarnpkg\.com|files\.pythonhosted\.org|pypi\.org|api\.nuget\.org)$' | tr '\n' ' ')
+      case "$f" in *lock*|*shrinkwrap*) r=$(foreign_links "$f" "$ref") ;; *) r="" ;; esac
       [ -n "$r" ] && case "$f" in *lock*|*shrinkwrap*) hosts="${hosts}  - $f: $r
 "; why="${why:-$f adds links to: $r}" ;; esac
+      # "generated" is a word the author can write: a risky call in such a file still gets the full review.
+      case "$f" in *.cs|*generated/*)
+        r=$(gd --text "$ref"...HEAD -- ":(top,literal)$f" | grep '^+' | grep -oE "$SENSITIVE_CODE" | sed -n 1p)
+        [ -n "$r" ] && { skipped="${skipped%?}  ← read this file: it calls $r
+"; why="${why:-sensitive code in a generated file: $f}"; } ;;
+      esac
       continue
     fi
     # --text: a .gitattributes line must not turn source into "Binary files differ".
