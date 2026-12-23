@@ -18,7 +18,8 @@ section becomes the GitHub Release notes when the `vx.y.z` tag is pushed
 - **Hotfixes now go through UAT** (one quick check of the fix). Existing pipelines keep the old SIT → PRD
   road until you run `bash scripts/generate-ci.sh --force`. A hotfix uses the files of the tag it starts from, so
   the new road and the new review apply once a release that contains 6.4.0 is live.
-- **New prompts.** Running an arbitrary command through `run-tests.sh cmd` and pushing to `main` / `develop`
+- **New prompts.** Only `feature/`, `hotfix/`, `release/` and `claude/` branches are pushed without a question (an
+  existing `settings.json` keeps its own `git push -u origin *` until you remove it). Running an arbitrary command through `run-tests.sh cmd` and pushing to `main` / `develop`
   or with force now ask first or are denied. If your base branch has another name, add the
   same `ask` rules for it. A rule your team already put under `ask` or `deny` stays.
 - The generated workflows use Node 24 actions: a self-hosted runner must be on a current version.
@@ -28,8 +29,8 @@ section becomes the GitHub Release notes when the `vx.y.z` tag is pushed
   gives fresh, read-only reviewers the diff, the spec and the base branch's rules, and nothing else:
   `review-correctness`, `review-security` and `review-design`. `review-verifier` then tries to disprove
   each finding. A small, ordinary change gets one reviewer; a large or sensitive one gets all three.
-  `review.sh gate` accepts an approval only for exactly the code that was reviewed, in the checkout that
-  reviewed it: a report that arrives inside a PR does not count.
+  `review.sh gate` accepts an approval only for exactly the code that was reviewed, and only the report that
+  was sealed where the review ran: one that arrives inside a PR, or was edited there, does not count.
 - **`REVIEW.md`** in the repo root: what counts as Important in your project, and what never to report.
 - **Elephant-Goldfish 0.2.0**, pinned to a reviewed commit, with `/dp-spec lite` for one small change.
   `sync-egm.sh --latest` says whether a newer release is out.

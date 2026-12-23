@@ -3,6 +3,7 @@
 # review.sh — the two mechanical ends of a code review.
 #
 #   review.sh packet <slug> [--base B] [--spec FILE …]   everything a zero-context reviewer needs
+#   review.sh seal <review-report.md>                    record the report the reviewers' findings went into
 #   review.sh gate <review-report.md>                    is this review an approval of THIS code?
 #
 # packet  The reviewers (review-* agents) are Goldfish: no chat history, no CLAUDE.md, no author
@@ -10,7 +11,10 @@
 #         from the base branch, so a change is never judged by rules it edited. Also decides the size
 #         of the review: TIER=single (small and not sensitive) or TIER=full.
 #         → .devpilot/logs/review/<slug>/ (gitignored)
-# gate    Exit 0 only when the report is APPROVED, every 🔴 row is closed, and no source file changed
+# seal    A report is a file in the branch, so whoever wrote the code could write or edit the approval too.
+#         The packet and the finished report are therefore recorded in the git directory, which no branch
+#         or pull request can reach. Seal again after every change to the report.
+# gate    Exit 0 only when the report is sealed and APPROVED, every 🔴 row is closed, and no source file changed
 #         after the reviewed commit. Exit 1 says what to do.
 #
 # Env: REVIEW_MAX_FILES (5) · REVIEW_MAX_LINES (150) — the limits of a single-reviewer change.
@@ -24,7 +28,7 @@ cd "$ROOT" || exit 2
 SENSITIVE_PATH='auth|login|logout|token|passw|secret|credential|permission|polic(y|ies)|role|identity|payment|billing|invoice|refund|money|price|fee|tax|upload|crypt|session|cors|middleware|webhook|migrations?/|\.sql$|\.github/workflows/|azure-pipelines|dockerfile|\.tf$|appsettings'
 SENSITIVE_CODE='\[(AllowAnonymous|Authorize)|innerHTML|bypassSecurityTrust|(FromSql|ExecuteSql|SqlQuery)[A-Za-z]*\(|Process\.Start|subprocess|os\.system|eval\(|exec\(|pickle|yaml\.load|BinaryFormatter|TypeNameHandling|new HttpClient|requests\.(get|post|put|delete)|httpx\.|JwtBearer|localStorage|dangerouslySetInnerHTML'
 # Never worth a reviewer's attention: listed in the packet, left out of the diff.
-NOISE='(^|/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|packages\.lock\.json|uv\.lock|poetry\.lock)$|\.(min\.js|min\.css|map|png|jpe?g|gif|webp|ico|pdf|woff2?)$|\.g\.cs$|\.designer\.cs$|ModelSnapshot\.cs$|^docs/tasks/.*-evidence/'
+NOISE='(^|/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|packages\.lock\.json|uv\.lock|poetry\.lock)$|\.(map|png|jpe?g|gif|webp|ico|pdf|woff2?)$|^docs/tasks/.*-evidence/.*\.(json|txt|log|webm)$'
 
 base_branch() {
   local b; b=$(grep '^base_branch:' project.config.md 2>/dev/null | head -1 | sed 's/base_branch:[[:space:]]*//' | tr -d '"' | awk '{print $1}')
@@ -58,7 +62,11 @@ base_or_die() {
 gd() { git -c core.quotePath=false diff --no-renames --no-ext-diff --no-textconv "$@"; }
 
 # is_document <path> → 0 for what DevPilot writes next to the code: reports, plans, evidence
-is_document() { case "$1" in docs/*.md|docs/tasks/*|CHANGELOG.md) return 0 ;; esac; return 1; }
+is_document() {
+  case "$1" in docs/*.md|CHANGELOG.md) return 0 ;; docs/tasks/*) : ;; *) return 1 ;; esac
+  case "$1" in *.json|*.txt|*.log|*.png|*.jpg|*.jpeg|*.webm) return 0 ;; esac   # by type: a .cs in there compiles
+  return 1
+}
 
 # dirty_sources → uncommitted source changes (task documents don't count)
 dirty_sources() {
@@ -67,10 +75,10 @@ dirty_sources() {
     | while IFS= read -r f; do is_document "$f" || printf '%s\n' "$f"; done
 }
 
-# is_noise <path> → 0 when the diff is not worth reading. generated/ needs the generator's own header.
+# is_noise <path> → 0 when the diff is not worth reading. Generated code needs the generator's own header.
 is_noise() {
   grep -qE "$NOISE" <<< "$1" && return 0
-  grep -qE '(^|/)generated/' <<< "$1" && git show "HEAD:$1" 2>/dev/null | head -10 | grep -iE 'generated|do not edit' >/dev/null
+  grep -qE '(^|/)generated/|\.(g|designer)\.cs$|ModelSnapshot\.cs$' <<< "$1" && git show "HEAD:$1" 2>/dev/null | head -10 | grep -iE 'generated|do not edit' >/dev/null
 }
 
 cmd_packet() {
@@ -99,13 +107,16 @@ cmd_packet() {
   dir=".devpilot/logs/review/$slug"
   rm -rf "$dir"; mkdir -p "$dir/rules" "$dir/spec"
 
+  mkdir -p "$RECORDS" && : > "$RECORDS/$(git rev-parse HEAD).packet"
+
   : > "$dir/diff.patch"; : > "$dir/files.txt"
   while IFS= read -r f; do
     case "$f" in '"'*) echo "❌ file name with a quote, backslash or control character: $f — rename it, a reviewer could miss it" >&2; exit 2 ;; esac
     if is_noise "$f"; then skipped="${skipped}  - $f
 "
       # A lockfile decides where code is downloaded from: show the hosts it adds.
-      r=$(gd "$ref"...HEAD -- ":(top,literal)$f" | grep '^+' | grep -oE 'https?://[^/"]+' | sort -u | grep -vE '^https://(registry\.npmjs\.org|registry\.yarnpkg\.com|(files\.)?pythonhosted\.org|files\.pythonhosted\.org|pypi\.org|github\.com|opencollective\.com|tidelift\.com|www\.patreon\.com|patreon\.com|ko-fi\.com|paypal\.me|feross\.org|www\.buymeacoffee\.com)$' | tr '\n' ' ')
+      # Sponsor and home pages are links too, but nothing is installed from them.
+      r=$(gd --text "$ref"...HEAD -- ":(top,literal)$f" | grep '^+' | grep -vE '^\+[[:space:]]*"(url|homepage|funding)"' | grep -oE '[a-z][a-z+]*://[^/" ]+|(github|gitlab|bitbucket|gist):[A-Za-z0-9][^" ]*' | sort -u | grep -vE '^https://(registry\.npmjs\.org|registry\.yarnpkg\.com|files\.pythonhosted\.org|pypi\.org|api\.nuget\.org)$' | tr '\n' ' ')
       [ -n "$r" ] && case "$f" in *lock*|*shrinkwrap*) hosts="${hosts}  - $f: $r
 "; why="${why:-$f adds links to: $r}" ;; esac
       continue
@@ -118,6 +129,7 @@ cmd_packet() {
     r=$(gd ${text:+"$text"} "$ref"...HEAD -- ":(top,literal)$f")
     [ -n "$r" ] || { echo "❌ no diff for changed file $f — the packet would hide it" >&2; exit 2; }
     printf '%s\n' "$r" >> "$dir/diff.patch"
+    case "$f" in *.min.js|*.min.css) why="${why:-minified code: $f}" ;; esac
     case "$f" in *.md|VERSION) continue ;; esac
     is_document "$f" && continue
     n=$((n + 1))
@@ -189,6 +201,25 @@ EOF
   echo "LINES=$lines"
 }
 
+# sealed <sha> <report> → 0 when this very report was sealed here for that commit
+sealed() { [ -f "$RECORDS/$1.packet" ] && [ "$(cat "$RECORDS/$1.report" 2>/dev/null)" = "$(git hash-object --no-filters "$2")" ]; }
+
+# reviewed_commit <report> → the full id of its Reviewed commit, empty when it is not one of this repository
+reviewed_commit() {
+  local sha
+  sha=$(sed -n 's/^\*\*Reviewed commit:\*\*[[:space:]]*`\{0,1\}\([0-9a-f]\{7,40\}\).*/\1/p' "$1" | tail -1)
+  [ -n "$sha" ] && git rev-parse -q --verify "$sha^{commit}" 2>/dev/null
+}
+
+cmd_seal() {
+  local report="${1:-}" sha
+  [ -f "$report" ] || { echo "Usage: review.sh seal <review-report.md>" >&2; exit 2; }
+  sha=$(reviewed_commit "$report")
+  [ -n "$sha" ] && [ -f "$RECORDS/$sha.packet" ] || { echo "❌ review seal: no packet was built here for the report's Reviewed commit — run the review first" >&2; exit 1; }
+  git hash-object --no-filters "$report" > "$RECORDS/$sha.report"
+  echo "✅ review report sealed for $(cut -c1-9 <<< "$sha")"
+}
+
 # only_version_lines <sha> <file> → 0 when every changed line of a version file sets the project's version
 only_version_lines() {
   local changed now
@@ -211,16 +242,6 @@ open_findings() {
   done
 }
 
-# reviewed_here <sha> → 0 when this checkout built a packet for that commit. A report is a file in the
-# branch, so whoever wrote the code could have written the approval too; the packet is never committed.
-reviewed_here() {
-  local p
-  for p in .devpilot/logs/review/*/PACKET.md; do
-    [ -f "$p" ] && grep -qxF "Reviewed commit: $1" "$p" && ! git ls-files --error-unmatch "$p" >/dev/null 2>&1 && return 0
-  done
-  return 1
-}
-
 cmd_gate() {
   local report="${1:-}" rating sha open changed f vfiles
   [ -n "$report" ] || { echo "Usage: review.sh gate <review-report.md>" >&2; exit 2; }
@@ -234,11 +255,10 @@ cmd_gate() {
   esac
   open=$(open_findings "$report")
   [ -z "$open" ] || { echo "❌ review gate: APPROVED with an open 🔴 finding (Status must be 'fixed in <sha>', a commit of this branch):"; printf '%s\n' "$open" | cut -c1-160; exit 1; }
-  sha=$(sed -n 's/^\*\*Reviewed commit:\*\*[[:space:]]*`\{0,1\}\([0-9a-f]\{7,40\}\).*/\1/p' "$report" | tail -1)
-  sha=$( [ -n "$sha" ] && git rev-parse -q --verify "$sha^{commit}" 2>/dev/null)
+  sha=$(reviewed_commit "$report")
   [ -n "$sha" ] || { echo "❌ review gate: '**Reviewed commit:**' is missing or not a commit of this repo"; exit 1; }
   git merge-base --is-ancestor "$sha" HEAD || { echo "❌ review gate: the reviewed commit $sha is not in this branch (rebased?) — re-review"; exit 1; }
-  reviewed_here "$sha" || { echo "❌ review gate: this approval came with the branch — no review of $(cut -c1-9 <<< "$sha") was run in this checkout. Review it here (.devpilot/prompts/team/lead-review.md)"; exit 1; }
+  sealed "$sha" "$report" || { echo "❌ review gate: this is not the report a review here produced for $(cut -c1-9 <<< "$sha") — it came with the branch, or was edited since. Run the review (.devpilot/prompts/team/lead-review.md), then review.sh seal"; exit 1; }
   [ -z "$(dirty_sources)" ] || { echo "❌ review gate: uncommitted source changes were never reviewed:"; dirty_sources | head -10 | sed 's/^/  - /'; exit 1; }
   vfiles=$(bash scripts/version.sh files 2>/dev/null)
   changed=""
@@ -256,8 +276,10 @@ EOF
 }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
+RECORDS="$(git rev-parse --git-path devpilot/reviews 2>/dev/null)"
 case "$CMD" in
   packet) cmd_packet "$@" ;;
+  seal)   cmd_seal "${1:-}" ;;
   gate)   cmd_gate "${1:-}" ;;
-  *)      sed -n '5,6p' "$0" | sed 's/^# \{0,3\}//'; exit 2 ;;
+  *)      sed -n '5,7p' "$0" | sed 's/^# \{0,3\}//'; exit 2 ;;
 esac

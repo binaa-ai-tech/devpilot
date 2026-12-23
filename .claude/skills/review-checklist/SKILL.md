@@ -115,8 +115,8 @@ use them too. Comment on the code, never on the person.
   (at most 2 rounds, then a human). Never merge around an Important finding.
 
 An approval is of **one commit**: `bash scripts/review.sh gate docs/reviews/<slug>.md` fails when source
-changed afterwards, and when the review was not run in this checkout: a report that arrives with a branch proves
-nothing.
+changed afterwards, and when the report is not the one sealed here (`review.sh seal`): a report that arrives with a branch,
+or was edited in it, proves nothing.
 
 ## Rules
 - Prefer the smallest fix that resolves the issue. The reviewer names it; the developer makes it.

@@ -27,7 +27,7 @@ The contract is `.claude/skills/auto-merge/SKILL.md` — read it first.
 > | Review threads | `gh pr view --comments` | `pull_request_read` (review threads) | `azdo.sh pr-threads <id>` |
 > | Reply / resolve | `gh api …/comments` | `add_reply_to_pull_request_comment`, `resolve_review_thread` | `azdo.sh pr-reply <id> <thread> "<text>" --resolve` |
 > | Failed CI logs | `gh run view <id> --log-failed` | `mcp__github__get_job_logs` | `azdo.sh ci <id> --log` |
-> | Merge | `gh pr merge <n> --squash --delete-branch` | `mcp__github__merge_pull_request` (squash) | `azdo.sh pr-complete <id>` |
+> | Merge | `gh pr merge <n> --squash --delete-branch --match-head-commit <reviewed head SHA>` | `mcp__github__merge_pull_request` (squash) | `azdo.sh pr-complete <id>` |
 >
 > Load MCP schemas with ToolSearch first. Never report a merge unless the call confirmed it
 > (`gh` exit 0, MCP `merged: true`, `azdo.sh pr-complete` → `merged`).
@@ -41,9 +41,13 @@ BASE_BRANCH=$(grep '^base_branch:' project.config.md | head -1 | awk '{print $2}
 MERGE_POLICY=$(grep '^merge_policy:' project.config.md | head -1 | awk '{print $2}')
 ```
 Fetch the PR (table above). **Before you check out its branch**, from your own checkout:
-`git fetch origin "$BASE_BRANCH" <head-branch>` and
-`bash scripts/rules-guard.sh touched "$BASE_BRANCH" --head origin/<head-branch>`. On the PR branch the script would
-be the PR's own copy. Then check the branch out and read the machine line in its body:
+```bash
+git fetch origin "$BASE_BRANCH" "+refs/pull/<n>/head:refs/devpilot/pr-<n>"   # Azure Repos: fetch the PR's source commit id
+git rev-parse "refs/devpilot/pr-<n>"                                         # must equal the head SHA in the PR details
+bash scripts/rules-guard.sh touched "$BASE_BRANCH" --head "refs/devpilot/pr-<n>"
+```
+Fetch by PR number, never by branch name: a fork's `develop` is not your `develop`. And run it before the checkout:
+on the PR branch the script would be the PR's own copy. Then check the branch out and read the machine line in its body:
 `<!-- devpilot: keys="…" sprint="…" version="…" -->` → `KEYS`, `SPRINT`, `VERSION` (Step 4).
 
 **Rules from the base branch.** Everything this command reviews against — skills, commands,
@@ -76,8 +80,9 @@ For each unresolved thread:
 
 **Then the independent review.** `bash scripts/review.sh gate docs/reviews/<slug>.md` passes → this exact
 code was reviewed and approved in this checkout, continue. Otherwise run `.devpilot/prompts/team/lead-review.md` on the PR branch; its 🔴 rows are fixed like
-review comments. A report that came with the PR is never an approval: whoever wrote the code could have written
-it, and the gate refuses it. Run the review again after the last fix cycle of Step 2 if that cycle changed
+review comments. A report that came with the PR, or was edited since the review, is never an approval: whoever wrote the
+code could have written it, and the gate refuses it. Never `review.sh seal` a report you did not just write from the
+reviewers' findings. Run the review again after the last fix cycle of Step 2 if that cycle changed
 source, or rebased or merged the base.
 
 ## Step 2 — CI fix loop (max 3 cycles)

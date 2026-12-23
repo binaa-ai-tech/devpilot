@@ -203,6 +203,10 @@ ERR=$( cd "$D" && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" 
 assert_code "$RC" "3" "a PR that edits a gate script is opened, never merged"
 assert_contains "$ERR" "scripts/audit.sh" "…and says which check it edits"
 assert_eq "$(grep -c mergeStrategy "$MOCK_LOG")" "0" "…auto-complete is not armed"
+( cd "$D" && git update-ref refs/remotes/origin/develop develop && printf '#!/bin/sh\nexit 0\n' > scripts/rules-guard.sh && git commit -qam "chore: guard" ); : > "$MOCK_LOG"
+( cd "$D" && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" >/dev/null 2>&1 ); assert_code "$?" "3" "…also when the branch disarmed its own guard"
+( cd "$D" && git reset -q --hard HEAD~1 && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" --merge-commit >/dev/null 2>&1 ); assert_code "$?" "3" "--merge-commit skips the check for release and hotfix branches only"
+( cd "$D" && git update-ref -d refs/remotes/origin/develop )
 ( cd "$D" && git reset -q --hard HEAD~1 )
 # Safety: no build-validation policy → never auto-complete (CI would be skipped)
 ( cd "$D" && sed -i.bak 's/^merge_policy:.*/merge_policy: auto/' project.config.md; rm -f "$MOCK_LOG.merged" ); settle
@@ -394,8 +398,9 @@ assert_contains "$(git -C "$W/app" branch --show-current)" "msk-11" "…and stay
 ( cd "$W/app" && echo hot2 > h2.txt && git add -A && git commit -qm "fix: rolled-back" ) >/dev/null 2>&1
 ( cd "$W/app" && FAKE_GH_BLOCK=1 PATH="$FG:$PATH" bash scripts/git-flow.sh hotfix-finish 1.6.1 >/dev/null 2>&1 ); assert_code "$?" "3" "hotfix-finish waits for the PR into main"
 assert_eq "$(git -C "$W/origin.git" ls-tree --name-only v1.6.1 | grep -cE '^(notlive|h)\.txt$')" "0" "a hotfix tag holds the live tag plus the fix, nothing else from main"
-( cd "$W/app" && bash scripts/git-flow.sh hotfix-start MSK-13 next >/dev/null 2>&1 )
-assert_eq "$(git -C "$W/app" rev-parse HEAD)" "$(git -C "$W/app" rev-parse 'v1.6.1^{commit}')" "the next hotfix starts from it even while its PR is open"
+( cd "$W/app" && bash scripts/git-flow.sh hotfix-start MSK-13 next >/dev/null 2>&1 ); assert_code "$?" "1" "a newest tag that is not in main → hotfix-start asks which one is live"
+( cd "$W/app" && bash scripts/git-flow.sh hotfix-start MSK-13 next v1.6.1 >/dev/null 2>&1 )
+assert_eq "$(git -C "$W/app" rev-parse HEAD)" "$(git -C "$W/app" rev-parse 'v1.6.1^{commit}')" "…and starts from the tag it is given"
 unset FAKE_GH_DIR; rm -rf "$W" "$FG"
 
 echo "== deploy templates (fake az / sqlcmd / kubectl / docker / ssh) =="
@@ -840,6 +845,13 @@ DOTNET_OUT="$F/ok.txt" audit >/dev/null
 assert_eq "$(awk '$1 == "list" {print $2}' "$F/dotnet.args" | tr '\n' ' ')" "./App.sln ./worker/Worker.csproj " "audit scans the solution and the project no solution lists"
 rm -rf "$A/api" "$A/worker" "$A/App.sln"; mkdir -p "$A/requirements" && echo 'x==1' > "$A/requirements/prod.txt"
 PIP_RC=0 audit >/dev/null; assert_contains "$(cat "$F/pip.args")" "-r ./requirements/prod.txt" "audit reads requirements/*.txt"; rm -rf "$A/requirements"
+mkdir -p "$A/a/Api" "$A/b/Api" && echo '<Project/>' | tee "$A/a/Api/Api.csproj" > "$A/b/Api/Api.csproj" && printf 'Project("{X}") = "Api", "a\\Api\\Api.csproj", "{Y}"\n' > "$A/App.sln"; : > "$F/dotnet.args"
+DOTNET_OUT="$F/ok.txt" audit >/dev/null
+assert_eq "$(awk '$1 == "list" {print $2}' "$F/dotnet.args" | tr '\n' ' ')" "./App.sln ./b/Api/Api.csproj " "audit: a project that only shares its name with one in the solution is scanned"; rm -rf "$A/a" "$A/b" "$A/App.sln"
+printf '#!/bin/sh\necho "0 vulnerabilities found"\n' > "$F/yarn"; chmod +x "$F/yarn"; mkdir -p "$A/pk/one" "$A/tools/web"; touch "$A/yarn.lock"
+printf '{\n  "workspaces": [\n    "pk/*"\n  ]\n}\n' > "$A/package.json"; echo '{"dependencies":{"l":"1"}}' | tee "$A/pk/one/package.json" > "$A/tools/web/package.json"
+OUT=$(audit); assert_contains "$OUT" "tools/web/package.json: NOT VERIFIED" "audit: a folder outside the yarn workspaces is not covered"
+assert_eq "$(grep -c 'pk/one' <<< "$OUT")" "0" "…a workspace is"; rm -rf "$A/pk" "$A/tools" "$A/yarn.lock" "$A/package.json"
 printf '[project]\nname = "x"\ndependencies = ["y"]\n' > "$A/pyproject.toml"; : > "$F/pip.args"
 echo 'fastapi==0.1' > "$A/requirements.txt"; audit >/dev/null
 assert_eq "$(wc -l < "$F/pip.args" | tr -d ' ')" "2" "a pyproject with its own dependencies is scanned beside a requirements.txt"
@@ -1277,9 +1289,10 @@ assert_contains "$SET" '"Bash(bash scripts/deploy.sh *)"' "deploy is listed"
 assert_eq "$(jq -r '.permissions.allow | map(select(test("deploy\\.sh|rollback\\.sh|update-org\\.sh|--force"))) | length' "$REPO/.claude/settings.json")" "0" "deploy / rollback / org update / force-push are never auto-allowed"
 assert_eq "$(jq -r '.permissions.ask | map(select(test("deploy\\.sh"))) | length' "$REPO/.claude/settings.json")" "2" "deploy always asks (incl. CONFIRM=1)"
 assert_eq "$(jq -r '.permissions.ask | index("Bash(bash scripts/run-tests.sh cmd *)") != null' "$REPO/.claude/settings.json")" "true" "run-tests.sh cmd (any shell command) asks"
-for R in 'Bash(git push * --force*)' 'Bash(git push * +*)' 'Bash(git push * main)' 'Bash(git push *:main*)' 'Bash(git push * develop)' 'Bash(git push * develop *)' 'Bash(git push *:develop*)' 'Bash(git push *refs/heads/*)' 'Bash(git push * -d *)'; do
+for R in 'Bash(git push * --force*)' 'Bash(git push * +*)' 'Bash(git push * main)' 'Bash(git push *:main*)' 'Bash(git push * develop)' 'Bash(git push * develop *)' 'Bash(git push *:develop*)' 'Bash(git push *heads/*)' 'Bash(git push * HEAD)' 'Bash(git push * -d *)'; do
   assert_eq "$(jq -r --arg r "$R" '.permissions.ask | index($r) != null' "$REPO/.claude/settings.json")" "true" "asks first: $R"
 done
+assert_eq "$(jq -r '.permissions.allow | index("Bash(git push -u origin *)") != null' "$REPO/.claude/settings.json")" "false" "only DevPilot's own branch names are pushed without a prompt"
 assert_eq "$(jq -r '.permissions.deny | index("Read(./.devpilot/config.sh)") != null' "$REPO/.claude/settings.json")" "true" "the secrets file is never read into context"
 assert_eq "$(jq -r '[.hooks[][].hooks[] | select((.command | contains("$CLAUDE_PROJECT_DIR")) and (.timeout != null))] | length' "$REPO/.claude/settings.json")" "4" "hooks run from the project root with a timeout"
 assert_contains "$(jq -r '.hooks.PreToolUse[0].matcher' "$REPO/.claude/settings.json")" "Bash" "the rules guard also sees shell edits"
@@ -1662,6 +1675,7 @@ for P in .claude/skills/x/SKILL.md .claude/commands/dp-pr.md .claude/settings.js
          .mcp.json .devpilot/process.md .devpilot/egm/agents/style.md .devpilot/templates/team/item-brief.md azure-pipelines-cd.yml; do
   assert_code "$(cd "$D" && bash scripts/rules-guard.sh match "$P"; echo $?)" "0" "rules-guard protects $P"
 done
+for P in "$REPO"/scripts/*.sh; do ( cd "$D" && bash scripts/rules-guard.sh match "scripts/${P##*/}" ) || no "rules-guard protects scripts/${P##*/}"; done
 for P in src/app.ts docs/requirements/x.md scripts/seed-data.sh README.md VERSION CHANGELOG.md; do
   assert_code "$(cd "$D" && bash scripts/rules-guard.sh match "$P"; echo $?)" "1" "rules-guard leaves $P alone"
 done
@@ -1974,11 +1988,16 @@ assert_contains "$(rv packet r1)" "TOUCHED=yes" "a branch that disarms the guard
 assert_contains "$(cat "$PK/diff.patch")" "evil" "hand-written code in generated/ is shown"
 ( cd "$D" && git reset -q --hard HEAD~1 && echo '{"resolved": "https://evil.example/x.tgz"}' > package-lock.json && git commit -qam "chore: lock" ); OUT=$(rv packet r1)
 assert_contains "$(cat "$PK/PACKET.md")" "https://evil.example" "a lockfile that downloads from elsewhere is called out"
+( cd "$D" && git reset -q --hard HEAD~1 && printf '{"a": {"resolved": "git+ssh://git@evil.example/a.git"},\n"funding": {\n"url": "https://github.com/sponsors/x"}}\n' > package-lock.json && git commit -qam "chore: lock" ); rv packet r1 >/dev/null
+assert_contains "$(cat "$PK/PACKET.md")" "git+ssh://git@evil.example" "…over any protocol"
+assert_eq "$(grep -c 'github.com' "$PK/PACKET.md")" "0" "…but a sponsor link is no alarm"
+( cd "$D" && git reset -q --hard HEAD~1 && echo 'class A { void G() { Process.Start("sh"); } }' > src/A.g.cs && git add -A && git commit -qm "feat: g" ); OUT=$(rv packet r1)
+assert_contains "$OUT" "sensitive code: Process.Start" "a .g.cs without a generator's header is read like any code"
 ( cd "$D" && git reset -q --hard HEAD~1 && git update-ref refs/remotes/origin/main develop && sed 's/^base_branch:.*/base_branch: x-base/' project.config.md > t && mv t project.config.md && git commit -qam "chore: base" ); rv packet r1 >/dev/null; assert_code "$?" "2" "a change cannot choose the base it is compared with"
 ( cd "$D" && git reset -q --hard HEAD~1 && git update-ref -d refs/remotes/origin/main )
 # gate: an approval of exactly this code
 SHA=$(git -C "$D" rev-parse HEAD)
-report() { printf '**Rating:** %s\n**Reviewed commit:** %s\n\n%b' "$1" "$2" "${3:-None.\\n}" > "$D/docs/reviews/r1.md"; }
+report() { printf '**Rating:** %s\n**Reviewed commit:** %s\n\n%b' "$1" "$2" "${3:-None.\\n}" > "$D/docs/reviews/r1.md"; rv seal docs/reviews/r1.md >/dev/null 2>&1; }
 rv gate docs/reviews/none.md >/dev/null; assert_code "$?" "1" "gate: no report → red"
 report "APPROVED / CHANGES REQUESTED" "$SHA"; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: the unfilled template is not an approval"
 report "CHANGES REQUESTED" "$SHA"; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: changes requested → red"
@@ -1986,13 +2005,17 @@ report "APPROVED" "<COMMIT>"; rv gate docs/reviews/r1.md >/dev/null; assert_code
 report "APPROVED" "$SHA" '| 🔴 Important | `a:1` | bug | why | open |\n'; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: APPROVED with an open 🔴 → red"
 report "APPROVED" "$SHA" '| 🔴 Important | `a:1` | must be fixed in v2 | why | open |\n'; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: only the Status column closes a 🔴"
 report "APPROVED" "$SHA" '| 🔴 Important | `a:1` | bug | why | fixed in '"$(cut -c1-9 <<< "$SHA")"' |\n| 🟡 Nit | `a:2` | x | y | optional |\n'
-rm -rf "$D/.devpilot/logs/review"; OUT=$(rv gate docs/reviews/r1.md); assert_code "$?" "1" "gate: an approval that arrived with the branch is not an approval"
+rm -rf "$D/.git/devpilot"; OUT=$(rv gate docs/reviews/r1.md); assert_code "$?" "1" "gate: an approval nobody sealed here is not an approval"
 assert_contains "$OUT" "came with the branch" "…and says why"
-rv packet r1 >/dev/null
+rv seal docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "seal: needs a packet built here for that commit"
+rv packet r1 >/dev/null; rv seal docs/reviews/r1.md >/dev/null; assert_code "$?" "0" "seal records the finished report"
 OUT=$(rv gate docs/reviews/r1.md); assert_code "$?" "0" "gate: approved, 🔴 fixed → green"
-for ST in "fixed in next sprint" "fixed in abc1234"; do cp "$D/docs/reviews/r1.md" "$D/r.bak"; sed "s/fixed in [0-9a-f]*/$ST/" "$D/r.bak" > "$D/docs/reviews/r1.md"; rm "$D/r.bak"; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: '$ST' does not close a 🔴"; done
+for ST in "fixed in next sprint" "fixed in abc1234"; do cp "$D/docs/reviews/r1.md" "$D/r.bak"; sed "s/fixed in [0-9a-f]*/$ST/" "$D/r.bak" > "$D/docs/reviews/r1.md"; rv seal docs/reviews/r1.md >/dev/null; mv "$D/r.bak" "$D/r.keep"; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: '$ST' does not close a 🔴"; mv "$D/r.keep" "$D/docs/reviews/r1.md"; done
+report "CHANGES REQUESTED" "$SHA"; ( cd "$D" && sed 's/CHANGES REQUESTED/APPROVED/' docs/reviews/r1.md > t && mv t docs/reviews/r1.md ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: a rejection edited into an approval is refused"
 report "NOT APPROVED" "$SHA"; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: NOT APPROVED is not APPROVED"
 report "APPROVED" "$SHA" '| **🔴 Important** | `a:1` | bug | why | open |\n'; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: a bold 🔴 row is still a finding"
+report "APPROVED" "$SHA"; ( cd "$D" && mkdir -p docs/tasks/K-1 && echo 'class B {}' > docs/tasks/K-1/B.cs && git add docs/tasks && git commit -qm "docs: task" ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: code in docs/tasks/ is code"
+( cd "$D" && git reset -q --hard HEAD~1 )
 report "✅ APPROVED" "$SHA" '| 🟡 Nit | `a:1` | was 🔴, downgraded | why | optional |\n'; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "0" "gate: only the Severity column makes a row a 🔴"
 ( cd "$D" && git mv src/list.ts docs/list.md && git commit -qm "docs: move" ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: source moved into docs/ after the review → red"
 ( cd "$D" && git reset -q --hard HEAD~1 && echo 1.1.0 > VERSION && git add -A && git commit -qm "chore(release): bump" ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "0" "gate: a version bump and documents keep the approval"

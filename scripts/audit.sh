@@ -70,6 +70,17 @@ ng_library() {
   done
 }
 
+# in_workspaces <relative dir> <root package.json> → 0 when a "workspaces" pattern matches the folder
+in_workspaces() {
+  local re
+  [ -f "$2" ] || return 1
+  while IFS= read -r re; do [ -n "$re" ] && grep -qE "^$re\$" <<< "$1" && return 0; done <<EOF
+$(tr -d '\n' < "$2" | grep -oE '"workspaces"[[:space:]]*:[^]]*]' | sed 's/^[^[]*\[//' | grep -oE '"[^"]+"' \
+  | sed -E 's/"//g; s#^\./##; s#/$##; s/[.+^$(){}|]/\\&/g; s#\*\*#@@#g; s#\*#[^/]*#g; s#@@#.*#g')
+EOF
+  return 1
+}
+
 # js_covered <dir> → 0 when a lockfile covers the package.json in <dir>: one beside it, or one above
 # that knows it as a workspace. A lockfile further up that does not list it covers nothing.
 js_covered() {
@@ -80,7 +91,7 @@ js_covered() {
       [ -z "$rel" ] && return 0
       case "$l" in
         pnpm-lock.yaml) grep -qE "^  ['\"]?$(sed 's/[.[*^$+?(){}|]/\\&/g' <<< "$rel")['\"]?:" "$d/$l" ;;
-        yarn.lock)      grep -q '"workspaces"' "$d/package.json" 2>/dev/null ;;
+        yarn.lock)      in_workspaces "$rel" "$d/package.json" ;;
         *)              grep -qF "\"$rel\": {" "$d/$l" || ng_library "$1" "$d/$l" ;;
       esac
       return
@@ -188,21 +199,18 @@ EOF
 
 # Solutions, plus every project no solution lists: a worker beside Api.sln ships too.
 DOTNET_TARGETS=$(find_files '*.sln' '*.slnx')
-while IFS= read -r f; do
-  [ -n "$f" ] || continue
-  n=$(basename "$f"); listed=0
-  while IFS= read -r l; do
-    [ -n "$l" ] && tr '\\' '/' < "$l" | grep -E "[\"/]$(sed 's/[.[*^$+?(){}|]/\\&/g' <<< "$n")\"" >/dev/null && listed=1
-  done <<SLNS
-$DOTNET_TARGETS
-SLNS
-  [ "$listed" = 1 ] || LOOSE="${LOOSE:-}$f
-"
+LISTED=$(while IFS= read -r f; do   # the full path of every project a solution names; two can share a file name
+  [ -n "$f" ] && tr '\\' '/' < "$f" | grep -oE '"[^"]+\.csproj"' | tr -d '"' | awk -v dir="$(dirname "$f")" '
+    { m = split(dir "/" $0, a, "/"); k = 0
+      for (i = 1; i <= m; i++) { if (a[i] == "" || a[i] == ".") continue; if (a[i] == ".." && k > 0) k--; else o[++k] = a[i] }
+      r = "."; for (i = 1; i <= k; i++) r = r "/" o[i]; print r }'
 done <<EOF
-$(find_files '*.csproj')
+$DOTNET_TARGETS
 EOF
+)
+LOOSE=$(find_files '*.csproj' | while IFS= read -r f; do grep -qxF -- "$f" <<< "$LISTED" || printf '%s\n' "$f"; done)
 DOTNET_TARGETS="$DOTNET_TARGETS
-${LOOSE:-}"
+$LOOSE"
 while IFS= read -r f; do [ -n "$f" ] && audit_dotnet "$f"; done <<EOF
 $DOTNET_TARGETS
 EOF

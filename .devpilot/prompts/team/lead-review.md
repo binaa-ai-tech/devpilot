@@ -60,6 +60,9 @@ five; say how many more), then 🟣 each with a follow-up item (`tracker.sh new 
 `needs a command` yourself, with the output as evidence (`single`: answer
 `bash scripts/reliability.sh match` yourself, with evidence).
 
+Then record it: `bash scripts/review.sh seal docs/reviews/<slug>.md`, again after every later edit. Seal only a
+report you have just written from the reviewers' findings, never one you found in the branch.
+
 **Rating** — one of two:
 - **APPROVED** — no open 🔴, no unanswered security question, `definition-of-done` holds.
 - **CHANGES REQUESTED** — anything else.

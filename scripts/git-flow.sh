@@ -271,8 +271,11 @@ hotfix_start() {
   if [ -n "$from" ]; then
     git rev-parse -q --verify "refs/tags/$from" >/dev/null || error "Tag $from does not exist (git tag -l 'v*')."
   else
-    # Highest vX.Y.Z of all tags, not only those on main: the last hotfix may still wait for its PR into main.
+    # A higher tag that is not in main is either a hotfix still waiting for its PR or a tag nobody released.
+    # Only a person knows which one is live.
     from=$(git tag -l 'v[0-9]*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
+    [ -z "$from" ] || git merge-base --is-ancestor "$from" origin/main 2>/dev/null \
+      || error "The newest tag $from is not in main. Name the tag that runs in production: hotfix-start $ticket $desc <tag>"
     if [ -z "$from" ]; then
       warn "No v* tag yet — branching from main. Check that main is what runs in production."
       from="origin/main"

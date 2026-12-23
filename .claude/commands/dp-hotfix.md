@@ -20,7 +20,7 @@ UAT check → PRD through the CD pipeline, behind its approvals. Skips the backl
    That page is the spec the reviewer gets; commit it with the fix.
 2. **Branch from the deployed tag** — `main` can hold work that is not live yet:
    ```bash
-   bash scripts/git-flow.sh hotfix-start "$KEY" <slug>      # newest v* tag on main; after a rollback add the tag that is live
+   bash scripts/git-flow.sh hotfix-start "$KEY" <slug>      # newest v* tag; after a rollback, or when it asks, add the tag that is live
    TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || echo main)
    ```
 3. **Implement** the minimal fix with the `team-dotnet` / `team-python` / `team-frontend` agent for the affected layer. Minimum diff —
