@@ -40,13 +40,16 @@ The contract is `.claude/skills/auto-merge/SKILL.md` — read it first.
 BASE_BRANCH=$(grep '^base_branch:' project.config.md | head -1 | awk '{print $2}' | tr -d '"')
 MERGE_POLICY=$(grep '^merge_policy:' project.config.md | head -1 | awk '{print $2}')
 ```
-Fetch the PR (table above), check out its head branch, and read the machine line in its body:
+Fetch the PR (table above). **Before you check out its branch**, from your own checkout:
+`git fetch origin "$BASE_BRANCH" <head-branch>` and
+`bash scripts/rules-guard.sh touched "$BASE_BRANCH" --head origin/<head-branch>`. On the PR branch the script would
+be the PR's own copy. Then check the branch out and read the machine line in its body:
 `<!-- devpilot: keys="…" sprint="…" version="…" -->` → `KEYS`, `SPRINT`, `VERSION` (Step 4).
 
 **Rules from the base branch.** Everything this command reviews against — skills, commands,
 `.devpilot/rules*`, `CLAUDE.md`, `scripts/test-guard.*`, CI workflows — is read with
 `bash scripts/rules-guard.sh show <path>` (`git show origin/$BASE_BRANCH:<path>`), never from the PR
-branch. Run `bash scripts/rules-guard.sh touched "$BASE_BRANCH"`: exit 1 → post its banner
+branch. The `touched` run above did not exit 0 (1 = edits a check, 2 = could not compare) → post its banner
 (**"⚠️ This change edits the checks that judge it — human review required."**) as the first line of
 the review, treat any weakened check as 🔴, and **do not merge** — leave it green for a human.
 
@@ -72,9 +75,10 @@ For each unresolved thread:
    Re-request review from humans who asked for changes.
 
 **Then the independent review.** `bash scripts/review.sh gate docs/reviews/<slug>.md` passes → this exact
-code is already approved, continue. Otherwise (no report — also on a PR DevPilot didn't open — or source
-changed since) run `.devpilot/prompts/team/lead-review.md` on the PR branch; its 🔴 rows are fixed like
-review comments. Run it again after the last fix cycle of Step 2 if that cycle changed source.
+code was reviewed and approved in this checkout, continue. Otherwise run `.devpilot/prompts/team/lead-review.md` on the PR branch; its 🔴 rows are fixed like
+review comments. A report that came with the PR is never an approval: whoever wrote the code could have written
+it, and the gate refuses it. Run the review again after the last fix cycle of Step 2 if that cycle changed
+source, or rebased or merged the base.
 
 ## Step 2 — CI fix loop (max 3 cycles)
 

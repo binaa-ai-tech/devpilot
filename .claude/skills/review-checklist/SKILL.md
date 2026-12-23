@@ -19,7 +19,7 @@ description: every changed line, in the context of the file around it.
 ## The rules come from the base branch
 A change must not be judged by rules it edited. Before reviewing:
 ```bash
-bash scripts/rules-guard.sh touched            # exit 1 → the diff edits its own checks
+bash scripts/rules-guard.sh touched            # exit 1 → the diff edits its own checks · 2 → it could not compare
 bash scripts/rules-guard.sh show <path>        # = git show origin/<base_branch>:<path>
 ```
 - Load every rule you review against with `rules-guard.sh show`, **never from the working tree**:
@@ -27,7 +27,7 @@ bash scripts/rules-guard.sh show <path>        # = git show origin/<base_branch>
   `.devpilot/rules.md`, `.devpilot/reliability-checklist.md`, `CLAUDE.md`, `REVIEW.md`, the gate
   scripts, `.github/workflows/**` (full list: `rules-guard.sh list`). `review.sh packet` does this for
   the reviewers.
-- If `touched` exits 1, the review starts with this line, and so does the PR body:
+- If `touched` does not exit 0, the review starts with this line, and so does the PR body:
   **"⚠️ This change edits the checks that judge it — human review required."**
   Such a PR is never auto-merged (`auto-merge`).
 - **A weakened check is a 🔴 finding** — a removed assertion, a widened exemption
@@ -115,7 +115,8 @@ use them too. Comment on the code, never on the person.
   (at most 2 rounds, then a human). Never merge around an Important finding.
 
 An approval is of **one commit**: `bash scripts/review.sh gate docs/reviews/<slug>.md` fails when source
-changed afterwards.
+changed afterwards, and when the review was not run in this checkout: a report that arrives with a branch proves
+nothing.
 
 ## Rules
 - Prefer the smallest fix that resolves the issue. The reviewer names it; the developer makes it.

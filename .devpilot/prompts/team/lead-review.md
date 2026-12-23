@@ -14,15 +14,16 @@ Rules come from the **base branch**, never from this branch's working tree
 (`bash scripts/rules-guard.sh show <path>` = `git show origin/<base_branch>:<path>`):
 1. `.claude/skills/review-checklist/SKILL.md` — labels, order, verdicts. `core-rules` is already
    preloaded in an agent; in a command session read it once.
-2. Run `bash scripts/rules-guard.sh touched`. Exit 1 → the first line of the report and of the PR body is
+2. Run `bash scripts/rules-guard.sh touched` (`review.sh packet` repeats it with the base branch's own copy:
+   `TOUCHED=yes`). Any exit but 0 → the first line of the report and of the PR body is
    **"⚠️ This change edits the checks that judge it — human review required."**, each weakened check
    (removed assertion, widened exemption, retries raised, rule deleted) is a 🔴 finding, and the PR is
    never auto-merged, whatever the verdict.
-3. Read `docs/qa/<slug>.md`. ❌ BLOCKED → stop, the change is not ready for review.
+3. Read `docs/qa/<slug>.md`. ❌ BLOCKED → stop, the change is not ready for review. (A hotfix has none.)
 
 ## Step 1 — Packet
 ```bash
-eval "$(bash scripts/review.sh packet "<slug>" --spec docs/requirements/<slug>.md | grep -E '^(PACKET|TIER|COMMIT)=')"
+eval "$(bash scripts/review.sh packet "<slug>" --spec docs/requirements/<slug>.md | grep -E '^(PACKET|TIER|TOUCHED|COMMIT)=')"
 ```
 Pass one `--spec` per Story (requirements or `docs/bugs/<slug>.md`). Never add your own explanation of the
 change to the packet or to a prompt: if a reviewer needs it, the code or the spec is what is missing it.
@@ -55,7 +56,8 @@ No findings at all → nothing to verify.
 ## Step 4 — Rank and write
 Write `docs/reviews/<slug>.md` from `.devpilot/templates/team/review-report.md`: 🔴 first, then 🟡 (at most
 five; say how many more), then 🟣 each with a follow-up item (`tracker.sh new Bug …`). Put `COMMIT` in
-**Reviewed commit**. Copy the reliability answers from the design reviewer (`single`: answer
+**Reviewed commit**. Copy the reliability answers from the design reviewer, and run what it marked
+`needs a command` yourself, with the output as evidence (`single`: answer
 `bash scripts/reliability.sh match` yourself, with evidence).
 
 **Rating** — one of two:

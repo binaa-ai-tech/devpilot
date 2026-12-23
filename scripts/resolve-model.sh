@@ -54,7 +54,7 @@ resolve_suggest() {
   # it is wrong. Unsure → standard: a cheap model on the wrong task costs more than it saves.
   if [ "$complex" = 0 ] && [ "${words:-0}" -le 15 ] \
      && grep -qiE '(^|[^a-z])(typos?|rename|reword|wording|spelling|labels?|tooltips?|placeholder|captions?|icons?|colou?rs?|padding|margin|spacing|alignment|copy change|(fix|update|add|edit) (the )?(comment|docs?|readme|text|title)s?)([^a-z]|$)' <<< "$task" \
-     && ! grep -qiE 'auth|log-?in|password|permission|role|token|secret|pay|invoice|money|price|balance|delete|database|table|column|index|api|endpoint|contract' <<< "$task"; then
+     && ! grep -qiE 'auth|(log|sign)[- ]?(in|out|up|on)|session|cookie|password|permission|role|token|secret|pay|invoice|billing|refund|money|price|amount|balance|discount|currency|(^|[^a-z])(fees?|tax(es)?|vat|data)([^a-z]|$)|customer|e-?mail|phone|personal|delete|database|table|column|index|api|endpoint|contract' <<< "$task"; then
     simple=1
   fi
   if [ "$complex" = 1 ]; then tier="power"; echo "COMPLEXITY=high"

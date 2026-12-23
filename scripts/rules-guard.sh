@@ -10,7 +10,8 @@
 #
 #   rules-guard.sh list                       the protected path patterns
 #   rules-guard.sh match <path>               exit 0 when <path> is protected
-#   rules-guard.sh touched [base]             protected files this branch changed; exit 1 when any
+#   rules-guard.sh touched [base] [--head R]  protected files this branch (or ref R, not checked out)
+#                                             changed; exit 1 when any · 2 when it could not compare
 #   rules-guard.sh show <path> [base]         <path> as it is on origin/<base> — the trusted copy
 #   rules-guard.sh lock <KEY…> [--tooling]    build guard on for the current branch
 #   rules-guard.sh unlock                     build guard off
@@ -52,6 +53,12 @@ PROTECTED=".claude/skills/*
 .devpilot/egm/*
 .devpilot/protected-paths
 .devpilot/keep-local
+.gitattributes
+*/.gitattributes
+.npmrc
+*/.npmrc
+.yarnrc
+.yarnrc.yml
 CLAUDE.md
 */CLAUDE.md
 CLAUDE.local.md
@@ -84,9 +91,40 @@ scripts/version.sh
 .github/CODEOWNERS
 azure-pipelines*.yml"
 
+# Called out for a human like the rest, but a build may edit them: each entry is part of ordinary work
+# (a DTO that needs no test, a registry setting) and the lock would leave no honest way forward.
+OPEN="scripts/test-guard.exempt
+.gitattributes
+*/.gitattributes
+.npmrc
+*/.npmrc
+.yarnrc
+.yarnrc.yml"
+
+# Names as they are, not "\303\251"-quoted, and a rename as delete + add: both ends count.
+names() { git -c core.quotePath=false diff --no-renames --name-only "$@" 2>/dev/null; }
+
 base_branch() {
   local b; b=$(grep '^base_branch:' project.config.md 2>/dev/null | head -1 | sed 's/base_branch:[[:space:]]*//' | tr -d '"' | awk '{print $1}')
   printf '%s' "${b:-develop}"
+}
+
+# trusted_base → the base branch as the repository's DEFAULT branch declares it. The working tree's
+# project.config.md belongs to the change under review: it must not pick what it is compared with.
+trusted_base() {
+  local r b
+  for r in origin/HEAD origin/main origin/master; do
+    b=$(git show "$r:project.config.md" 2>/dev/null | grep '^base_branch:' | head -1 | sed 's/base_branch:[[:space:]]*//' | tr -d '"' | awk '{print $1}')
+    [ -n "$b" ] && { printf '%s' "$b"; return; }
+  done
+}
+
+# base_or_die [base] → no base named and the config disagrees with the default branch → stop
+base_or_die() {
+  local t; [ -z "${1:-}" ] || return 0
+  t=$(trusted_base); [ -z "$t" ] || [ "$t" = "$(base_branch)" ] && return 0
+  echo "❌ project.config.md here says base_branch '$(base_branch)', the default branch says '$t' — name the base yourself" >&2
+  exit 2
 }
 
 # base_ref [base] → origin/<base> when it exists, else <base>, else empty
@@ -117,11 +155,34 @@ rel() {
 
 is_protected() {
   local f g; f=$(rel "$1")
+  case "$f" in /*) return 1 ;; esac   # outside this repository
   while IFS= read -r g; do
     [ -z "$g" ] && continue
     # shellcheck disable=SC2053  # unquoted on purpose: the entry is a glob
     [[ "$f" == $g ]] && return 0
   done <<EOF
+$(patterns)
+EOF
+  return 1
+}
+
+# may_edit <path> → 0 when the build guard lets a protected path through
+may_edit() {
+  local f g; f=$(rel "$1")
+  while IFS= read -r g; do
+    # shellcheck disable=SC2053  # unquoted on purpose: the entry is a glob
+    [[ "$f" == $g ]] && return 0
+  done <<EOF
+$OPEN
+EOF
+  return 1
+}
+
+# holds_protected <dir> → 0 when a protected path lives under <dir>
+holds_protected() {
+  local d g; d=$(rel "$1"); d="${d%/}"
+  case "$d" in ''|.) return 1 ;; esac
+  while IFS= read -r g; do case "$g" in "$d"/*) return 0 ;; esac; done <<EOF
 $(patterns)
 EOF
   return 1
@@ -142,23 +203,57 @@ block() {
   exit 2
 }
 
-# write_targets <command> → the files a shell command writes, one per line (best effort)
+# shell_words <command> → the command without here-document bodies, and with quoted text kept as one
+# word, so a commit message that mentions "; rm CLAUDE.md" is not read as a command.
+shell_words() {
+  local keep=0
+  grep -qE '(^|[^A-Za-z0-9_])((ba|z|da)?sh[[:space:]]+-[a-z]*c|eval)[[:space:]]' <<< "$1" && keep=1
+  printf '%s\n' "$1" | awk -v keep="$keep" -v sq="'" '
+    here != "" { t = $0; sub(/^\t+/, "", t); if (t == here) here = ""; next }
+    { line = $0
+      if (match(line, /<<-?[[:space:]]*["\047\\]?[A-Za-z_][A-Za-z0-9_]*/) && line !~ /<<</) {
+        here = substr(line, RSTART, RLENGTH); sub(/^<<-?[[:space:]]*["\047\\]?/, "", here)
+        if (line ~ /(^|[^A-Za-z0-9_])(ba|z|da)?sh[[:space:]]*<</) here = ""
+      }
+      out = ""
+      for (i = 1; i <= length(line); i++) {
+        c = substr(line, i, 1)
+        if (c == "\\" && q != sq) { out = out substr(line, i + 1, 1); i++; continue }
+        if (c == "#" && q == "" && (i == 1 || substr(line, i - 1, 1) ~ /[ \t;]/)) break
+        if (q == "" && (c == "\"" || c == sq)) { q = c; continue }
+        if (q != "" && c == q) { q = ""; continue }
+        if (q != "" && !keep && c ~ /[;|&()<> \t]/) c = "_"
+        out = out c
+      }
+      printf "%s%s", out, (q != "" && !keep ? "_" : "\n") }'
+}
+
+# write_targets <command> → the files a shell command writes, one per line (best effort).
+# "D <path>": removed or moved away, so a folder counts for everything in it. "W <path>": written.
 write_targets() {
-  printf '%s\n' "$1" | tr -d "\"'" | sed -E 's/[0-9&]*>>?\|?/ > /g; s/> *&[0-9]//g' | tr ';|&()' '\n\n\n\n\n' | awk '
+  shell_words "$1" | sed -E 's/[0-9&]*>>?\|?/ > /g; s/> *&[0-9]//g' | tr ';|&()' '\n\n\n\n\n' | awk '
     { n = 0; prev = ""
       for (i = 1; i <= NF; i++) {
-        if (prev == ">") print $i
+        if (prev == ">") print "W " $i
         else if ($i != ">") w[++n] = $i
         prev = $i
       }
       i = 1
       while (i <= n && (w[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/ || w[i] ~ /^(sudo|env|command|time|do|then|else|xargs)$/)) i++
-      c = w[i]; sub(/.*\//, "", c); all = 0
-      if (c ~ /^(tee|rm|mv|truncate|ln|dd|patch|unlink)$/) all = 1
-      else if (c ~ /^(sed|perl|ruby)$/) { for (j = i + 1; j <= n; j++) if (w[j] ~ /^(-[A-Za-z]*i|--in-place)/) all = 1 }
-      else if (c ~ /^(cp|install|rsync)$/) print w[n]
-      else if (c == "git" && w[i+1] ~ /^(checkout|restore|rm|mv)$/) all = 1
-      if (all) for (j = i + 1; j <= n; j++) { t = w[j]; sub(/^of=/, "", t); if (t !~ /^-/) print t }
+      c = w[i]; sub(/.*\//, "", c); all = ""
+      if (c ~ /^(rm|unlink)$/) all = "D "
+      else if (c ~ /^(tee|truncate|ln|dd|patch)$/) all = "W "
+      else if (c ~ /^(sed|perl|ruby)$/) { for (j = i + 1; j <= n; j++) if (w[j] ~ /^(-[A-Za-z]*i|--in-place)/) all = "W " }
+      else if (c == "git" && w[i+1] ~ /^(checkout|restore|rm)$/) all = "D "
+      else if (c ~ /^(cp|install|rsync|mv)$/ || (c == "git" && w[i+1] == "mv")) {
+        moved = (c == "mv" || c == "git"); if (c == "git") i++
+        d = w[n]; print "W " d; sub(/\/$/, "", d)
+        for (j = i + 1; j < n; j++) if (w[j] !~ /^-/) {
+          if (moved) print "D " w[j]
+          t = w[j]; sub(/\/$/, "", t); sub(/.*\//, "", t); print "W " d "/" t
+        }
+      }
+      if (all != "") for (j = i + 1; j <= n; j++) { t = w[j]; sub(/^of=/, "", t); if (t !~ /^-/) print all t }
     }'
 }
 
@@ -172,27 +267,40 @@ case "$CMD" in
     is_protected "$1" ;;
 
   touched)
-    REF=$(base_ref "${1:-}")
-    CHANGED=$( { [ -n "$REF" ] && git diff --name-only "$REF"...HEAD 2>/dev/null
-                 git diff --name-only HEAD 2>/dev/null
-                 git ls-files --others --exclude-standard 2>/dev/null; } | sort -u | grep -v '^$' || true)
+    B=""; HEAD_REF=""
+    while [ $# -gt 0 ]; do
+      case "$1" in --head) HEAD_REF="${2:-}"; [ -n "$HEAD_REF" ] || { echo "❌ --head needs a ref" >&2; exit 2; }; shift 2 ;; *) B="$1"; shift ;; esac
+    done
+    base_or_die "$B"
+    REF=$(base_ref "$B"); TIP="${HEAD_REF:-HEAD}"
+    # No comparison is not a clean comparison.
+    if [ -z "$REF" ] || ! git merge-base "$REF" "$TIP" >/dev/null 2>&1; then
+      echo "❌ rules-guard: cannot compare $TIP with '${B:-$(base_branch)}' — fetch both with their history (git fetch --unshallow origin). Treat this change as one for human review." >&2
+      exit 2
+    fi
+    CHANGED=$( { names "$REF...$TIP"
+                 [ -n "$HEAD_REF" ] || { names HEAD; git -c core.quotePath=false ls-files --others --exclude-standard 2>/dev/null; }
+               } | sort -u | grep -v '^$' || true)
     HITS=""
     while IFS= read -r f; do
       [ -z "$f" ] && continue
+      # git still quotes a name with a quote, backslash or control character in it: nothing honest needs one
+      case "$f" in '"'*) HITS="${HITS}  - $f (unusual file name)
+"; continue ;; esac
       is_protected "$f" && HITS="${HITS}  - $f
 "
     done <<EOF
 $CHANGED
 EOF
-    if [ -z "$HITS" ]; then echo "✅ rules-guard: no rule, skill, gate script or workflow changed (vs ${REF:-working tree})"; exit 0; fi
+    if [ -z "$HITS" ]; then echo "✅ rules-guard: no rule, skill, gate script or workflow changed (vs $REF)"; exit 0; fi
     echo "$BANNER"
-    echo "Changed checks (vs ${REF:-working tree}) — review them against the base copy (rules-guard.sh show <path>):"
+    echo "Changed checks (vs $REF) — review them against the base copy (rules-guard.sh show <path>):"
     printf '%s' "$HITS"
     exit 1 ;;
 
   show)
     P="${1:-}"; [ -n "$P" ] || { echo "Usage: rules-guard.sh show <path> [base]" >&2; exit 2; }
-    P=$(rel "$P"); REF=$(base_ref "${2:-}")
+    base_or_die "${2:-}"; P=$(rel "$P"); REF=$(base_ref "${2:-}")
     [ -n "$REF" ] || { echo "❌ rules-guard: base branch '${2:-$(base_branch)}' not found — fetch it: git fetch origin" >&2; exit 2; }
     if git cat-file -e "$REF:$P" 2>/dev/null; then git show "$REF:$P"
     else
@@ -220,14 +328,17 @@ EOF
     lock_active || exit 0
     [ "$(lock_field tooling)" = "yes" ] && exit 0
     is_protected "$1" || exit 0
+    may_edit "$1" && exit 0
     block "$1" ;;
 
   guard-cmd)
     [ -n "${1:-}" ] || exit 0
     lock_active || exit 0
     [ "$(lock_field tooling)" = "yes" ] && exit 0
-    while IFS= read -r t; do
-      [ -n "$t" ] && is_protected "$t" && block "$t"
+    while read -r how t; do
+      [ -n "$t" ] || continue
+      is_protected "$t" && ! may_edit "$t" && block "$t"
+      [ "$how" = D ] && holds_protected "$t" && block "$t"
     done <<EOF
 $(write_targets "$1")
 EOF
@@ -239,5 +350,5 @@ EOF
     else echo "build guard off"; fi ;;
 
   *)
-    sed -n '10,18p' "$0" | sed 's/^# \{0,3\}//'; exit 2 ;;
+    sed -n '10,19p' "$0" | sed 's/^# \{0,3\}//'; exit 2 ;;
 esac

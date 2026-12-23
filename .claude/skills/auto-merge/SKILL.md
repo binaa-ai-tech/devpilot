@@ -26,7 +26,7 @@ below. Waiting on human action when every gate is green is a defect, not caution
 3. **Dependency audit** — `STRICT=1 bash scripts/audit.sh`: exit 1 = high/critical CVEs, exit 2 = a scan
    could not run (not verified, so not a pass).
 4. **Review gate** — `bash scripts/review.sh gate docs/reviews/<slug>.md`: APPROVED by the independent
-   reviewers (`review-checklist`), no open 🔴, and no source file changed since the reviewed commit.
+   reviewers (`review-checklist`) in this checkout, no open 🔴, and no source file changed since the reviewed commit.
 5. **QA verdict** — PASS on every acceptance criterion (`docs/qa/<slug>.md`).
 6. **CI green on the PR head commit** — not on an older push. Update/rebase the
    branch first if base moved.
@@ -43,8 +43,8 @@ forever; never burn a fourth cycle "just in case".
   path always gets a human (`release-ops`).
 - The diff contains DB migrations not vetted against `efcore-sqlserver`,
   or touches secrets/auth configuration.
-- The diff edits the checks that judge it — `bash scripts/rules-guard.sh touched` exits 1
-  (skills, rules, gate scripts, CI workflows, `CLAUDE.md`). A human reviews those.
+- The diff edits the checks that judge it — `bash scripts/rules-guard.sh touched` does not exit 0; `open-pr.sh`
+  refuses the merge too (skills, rules, gate scripts, CI workflows, `CLAUDE.md`). A human reviews those.
 - A gate went green because a test was skipped, retried, weakened, or an error was
   suppressed — that's a hard stop, not a pass (`self-heal` hard rules). A flaky test deleted
   under the `test-design` policy needs its row in `docs/tests/removed-tests.md`.

@@ -9,6 +9,7 @@
 #
 #   bash scripts/audit.sh             advisory: reports, always exits 0
 #   STRICT=1 bash scripts/audit.sh    gate: 1 = vulnerabilities found · 2 = a scan could not run
+#   bash scripts/audit.sh --install-tools   install the scanners this repo needs and lacks (CI)
 #
 # npm / pnpm / yarn fail on high and critical; NuGet, pip-audit and govulncheck on any advisory.
 # =============================================================================
@@ -24,12 +25,15 @@ trap 'rm -f "$LOG"' EXIT
 # The NuGet report is matched by its English text.
 export DOTNET_CLI_UI_LANGUAGE=en DOTNET_NOLOGO=1
 
-# find_files <maxdepth> <name…> → matching files, dependency and build folders pruned
+# Where pipx, pip --user and go install put the scanners.
+PATH="$PATH:$HOME/.local/bin:${GOPATH:-$HOME/go}/bin"
+
+# find_files <name…> → matching files at any depth, dependency and build folders pruned
 find_files() {
-  local depth="$1" n; shift
+  local n
   local expr=()
   for n in "$@"; do [ ${#expr[@]} -gt 0 ] && expr+=(-o); expr+=(-name "$n"); done
-  find . -maxdepth "$depth" -type d \( -name node_modules -o -name .git -o -name .venv -o -name venv -o -name bin -o -name obj -o -name dist -o -name out \) -prune \
+  find . -type d \( -name node_modules -o -name .git -o -name .venv -o -name venv -o -name bin -o -name obj -o -name dist -o -name out \) -prune \
     -o -type f \( "${expr[@]}" \) -print 2>/dev/null | sort
 }
 
@@ -42,15 +46,39 @@ unverified() {
 "
 }
 
-# has_lock_above <dir> → 0 when dir or a parent has a JS lockfile (npm / pnpm / yarn workspaces)
-has_lock_above() {
-  local d="$1" l
+# js_covered <dir> → 0 when a lockfile covers the package.json in <dir>: one beside it, or one above
+# that knows it as a workspace. A lockfile further up that does not list it covers nothing.
+js_covered() {
+  local d="$1" rel="" l
   while :; do
-    for l in package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock; do [ -f "$d/$l" ] && return 0; done
+    for l in package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock; do
+      [ -f "$d/$l" ] || continue
+      [ -z "$rel" ] && return 0
+      case "$l" in
+        pnpm-lock.yaml) grep -qE "^  ['\"]?$(sed 's/[.[*^$+?(){}|]/\\&/g' <<< "$rel")['\"]?:" "$d/$l" ;;
+        yarn.lock)      grep -q '"workspaces"' "$d/package.json" 2>/dev/null ;;
+        *)              grep -qF "\"$rel\": {" "$d/$l" ;;
+      esac
+      return
+    done
     [ "$d" = "." ] && return 1
-    d=$(dirname "$d")
+    rel="${d##*/}${rel:+/$rel}"; d=$(dirname "$d")
   done
 }
+
+python_manifests() {
+  { find_files 'requirements*.txt' pyproject.toml Pipfile; find_files '*.txt' | grep '/requirements/[^/]*\.txt$'; } | sort -u
+}
+
+if [ "${1:-}" = "--install-tools" ]; then
+  if [ -n "$(python_manifests)" ] && ! command -v pip-audit >/dev/null 2>&1; then
+    pipx install pip-audit || python3 -m pip install --user pip-audit || echo "⚠️  pip-audit could not be installed" >&2
+  fi
+  if [ -n "$(find_files pnpm-lock.yaml)" ] && ! command -v pnpm >/dev/null 2>&1; then npm install -g pnpm; fi
+  if [ -n "$(find_files yarn.lock)" ] && ! command -v yarn >/dev/null 2>&1; then npm install -g yarn; fi
+  if [ -n "$(find_files go.mod)" ] && ! command -v govulncheck >/dev/null 2>&1; then go install golang.org/x/vuln/cmd/govulncheck@latest; fi
+  exit 0   # a scanner that is still missing is reported by the audit itself (NOT VERIFIED)
+fi
 
 audit_js() {  # audit_js <lockfile>
   local dir tool rc label
@@ -63,7 +91,10 @@ audit_js() {  # audit_js <lockfile>
   RAN=1; : > "$LOG"
   command -v "$tool" >/dev/null 2>&1 || { unverified "$label" "$tool is not installed"; return; }
   case "$tool" in
-    npm)  ( cd "$dir" && npm audit --audit-level=high ) > "$LOG" 2>&1; rc=$? ;;
+    # The flags win over the project's .npmrc, where offline=true or omit=dev would skip the check quietly.
+    npm)  ( cd "$dir" && npm audit --audit-level=high --offline=false --prefer-offline=false \
+              --include=dev --include=optional --include=peer ) > "$LOG" 2>&1; rc=$?
+          [ "$rc" -eq 0 ] && ! grep -qi 'vulnerabilit' "$LOG" && { unverified "$label" "npm audit gave no result"; return; } ;;
     pnpm) ( cd "$dir" && pnpm audit --audit-level high ) > "$LOG" 2>&1; rc=$? ;;
     yarn)
       if [ -f "$dir/.yarnrc.yml" ]; then ( cd "$dir" && yarn npm audit --all --recursive --severity high ) > "$LOG" 2>&1; rc=$?
@@ -117,20 +148,35 @@ audit_go() {  # audit_go <go.mod>
 echo "── dependency audit ──────────────────────────────────"
 
 while IFS= read -r f; do [ -n "$f" ] && audit_js "$f"; done <<EOF
-$(find_files 4 package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock)
+$(find_files package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock)
 EOF
 # A manifest with dependencies but no lockfile cannot be audited — say so.
 while IFS= read -r f; do
   [ -n "$f" ] || continue
   grep -qE '"(dependencies|devDependencies|optionalDependencies)"' "$f" || continue
-  has_lock_above "$(dirname "$f")" && continue
-  RAN=1; : > "$LOG"; unverified "${f#./}" "no lockfile — commit package-lock.json"
+  js_covered "$(dirname "$f")" && continue
+  RAN=1; : > "$LOG"; unverified "${f#./}" "no lockfile covers it — commit a package-lock.json, or add it to the workspaces"
 done <<EOF
-$(find_files 4 package.json)
+$(find_files package.json)
 EOF
 
-DOTNET_TARGETS=$(find_files 4 '*.sln' '*.slnx')
-[ -z "$DOTNET_TARGETS" ] && DOTNET_TARGETS=$(find_files 5 '*.csproj')
+# Solutions, plus every project no solution lists: a worker beside Api.sln ships too.
+DOTNET_TARGETS=$(find_files '*.sln' '*.slnx')
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  n=$(basename "$f"); listed=0
+  while IFS= read -r l; do
+    [ -n "$l" ] && tr '\\' '/' < "$l" | grep -E "[\"/]$(sed 's/[.[*^$+?(){}|]/\\&/g' <<< "$n")\"" >/dev/null && listed=1
+  done <<SLNS
+$DOTNET_TARGETS
+SLNS
+  [ "$listed" = 1 ] || LOOSE="${LOOSE:-}$f
+"
+done <<EOF
+$(find_files '*.csproj')
+EOF
+DOTNET_TARGETS="$DOTNET_TARGETS
+${LOOSE:-}"
 while IFS= read -r f; do [ -n "$f" ] && audit_dotnet "$f"; done <<EOF
 $DOTNET_TARGETS
 EOF
@@ -139,16 +185,17 @@ while IFS= read -r f; do
   [ -n "$f" ] || continue
   case "$f" in
     # A pyproject that only configures tools (ruff, pytest) declares nothing to audit.
-    *pyproject.toml) grep -qE '^\[project\]|^\[tool\.poetry' "$f" || continue
-                     [ -f "$(dirname "$f")/requirements.txt" ] && continue ;;
+    *pyproject.toml) grep -qE '^dependencies[[:space:]]*=|^\[(project\.optional-dependencies|dependency-groups|tool\.poetry)' "$f" || continue ;;
+    *Pipfile) [ -f "$(dirname "$f")/requirements.txt" ] && continue
+              RAN=1; : > "$LOG"; unverified "${f#./}" "pip-audit cannot read a Pipfile — export it: pipenv requirements > requirements.txt"; continue ;;
   esac
   audit_python "$f"
 done <<EOF
-$(find_files 4 'requirements*.txt' pyproject.toml)
+$(python_manifests)
 EOF
 
 while IFS= read -r f; do [ -n "$f" ] && audit_go "$f"; done <<EOF
-$(find_files 4 go.mod)
+$(find_files go.mod)
 EOF
 
 echo "──────────────────────────────────────────────────────"

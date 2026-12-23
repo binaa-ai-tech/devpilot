@@ -12,6 +12,8 @@
 # Prints the PR URL (or a compare URL) on stdout.
 # Exit: 0 created + merged · 3 open, not merged yet (pr-only, waiting on policies/checks,
 #       or no gh → finish with the GitHub MCP tools) · 1 error
+# A change that edits the checks that judge it (rules-guard.sh touched) is opened, never merged: a human
+# reviews it. --merge-commit PRs carry work already reviewed on its way into develop.
 # =============================================================================
 set -uo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -36,6 +38,9 @@ done
 # shellcheck source=devpilot-lib.sh
 . "$DIR/devpilot-lib.sh"
 [ "$(dp_cfg merge_policy)" = "pr-only" ] && MERGE=0
+if [ "$MERGE" = 1 ] && [ "$METHOD" = "squash" ] && [ -f "$DIR/rules-guard.sh" ]; then
+  GUARD=$(bash "$DIR/rules-guard.sh" touched "$BASE" 2>&1) || { MERGE=0; printf '%s\nℹ️  opened for human review — not merged\n' "$GUARD" >&2; }
+fi
 
 BRANCH=$(git branch --show-current)
 git push -u origin "$BRANCH" >/dev/null 2>&1 || echo "⚠️  push of $BRANCH failed — PR may not open" >&2

@@ -42,7 +42,8 @@ user-invocable: false
       ACs, scope), **start** (branch, sprint) and **merged** (version, PR link — posted
       by `close-delivery.sh`). Status transitions track real phases
       (`To Do → In Progress → Done`); the Epic and sprint close when their work is Done.
-    - **No other progress comments** (plan-complete, impl-complete, QA-passed) — they
+      `/dp-release` and `/dp-hotfix` add one more when it is live in production.
+    - **No other progress comments** (added to a sprint, plan-complete, impl-complete, QA-passed) — they
       restate the PR and bury the summary. **Exception:** a **BLOCKED** state (spec, QA or
       hard failure) _is_ worth a comment: it's an exception, not narration.
     - Technical detail belongs in the **PR description**; the ticket links to it.

@@ -62,7 +62,7 @@ Write tests that would catch these mutations:
    bash scripts/run-tests.sh all      # .NET + Angular + Playwright, summary only
    ```
 8. Run the test guard — a PASS verdict requires it clean (or every gap listed
-   with a reason in `scripts/test-guard.exempt` — a reason only in the QA report does not count):
+   with a reason in `scripts/test-guard.exempt` — a reason only in the QA report does not count, and a new entry means a human merges the PR; say so in the report):
    ```bash
    bash scripts/test-guard.sh
    ```

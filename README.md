@@ -467,7 +467,7 @@ commit; `bash scripts/sync-egm.sh --latest` says whether a newer release is out.
 | API tests fail with a Docker error | Start Docker Desktop. The tests need a real SQL Server. |
 | Claude hit a usage limit in the middle of a task | Nothing is lost. Wait for the limit to reset, then run `/dp-deliver resume`. |
 | A pull request has red CI | `/dp-pr <PR number>` |
-| Test guard blocks a file that really needs no test | Explain why in the pull request description. Don't turn the check off. |
+| Test guard blocks a file that really needs no test | Add its path and a `# reason` to `scripts/test-guard.exempt`. A person then merges that pull request. A reason only in the PR text does not count. |
 | `gh` is not installed | Install it and run `gh auth login`, or use Claude Code on the web. |
 | A story stays *needs grooming* after the spec review | Open `docs/specs/<name>/review.md`, fill in what the Blockers ask for in `docs/requirements/<name>.md`, then run `/dp-spec <story>` again. |
 | Spec review is too slow or costly for a project | Set `spec_review: off` (or keep `auto`, which skips small stories). |

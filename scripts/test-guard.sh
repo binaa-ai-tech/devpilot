@@ -42,13 +42,14 @@ BASE="${BASE:-develop}"
 
 # Diff range: merge-base when the base exists, else staged+unstaged changes. origin/<base> wins:
 # a local base branch can be stale or carry the very commits under test.
-if git rev-parse --verify --quiet "$BASE" >/dev/null || git rev-parse --verify --quiet "origin/$BASE" >/dev/null; then
-  REF="origin/$BASE"; git rev-parse --verify --quiet "origin/$BASE" >/dev/null || REF="$BASE"
-  CHANGED=$(git diff --name-only --diff-filter=ACMR "$REF"...HEAD 2>/dev/null; git diff --name-only --diff-filter=ACMR 2>/dev/null)
-else
-  CHANGED=$(git diff --name-only --diff-filter=ACMR HEAD 2>/dev/null; git diff --name-only --diff-filter=ACMR --cached 2>/dev/null)
-fi
-CHANGED=$(printf '%s\n%s\n' "$CHANGED" "$(git ls-files --others --exclude-standard 2>/dev/null)" | sort -u | grep -v '^$' || true)
+names() { git -c core.quotePath=false diff --no-renames --name-only --diff-filter=ACMR "$@" 2>/dev/null; }
+REF="origin/$BASE"; git rev-parse --verify --quiet "$REF" >/dev/null || REF="$BASE"
+if git merge-base "$REF" HEAD >/dev/null 2>&1; then CHANGED=$(names "$REF"...HEAD; names HEAD)
+elif [ "${STRICT:-0}" = "1" ] && git rev-parse --verify --quiet HEAD >/dev/null; then
+  echo "❌ test-guard: cannot compare with '$BASE' — nothing was checked. Fetch it with its history: git fetch --unshallow origin" >&2
+  exit 2
+else CHANGED=$(names HEAD; names --cached); fi
+CHANGED=$(printf '%s\n%s\n' "$CHANGED" "$(git -c core.quotePath=false ls-files --others --exclude-standard 2>/dev/null)" | sort -u | grep -v '^$' || true)
 
 is_test_file() {
   grep -qiE '(\.spec\.|\.test\.|_test\.|(^|/)test_|Tests?\.cs$|\.Tests/|Test(s|IT)?\.java$|_test\.go$|(^|/)(tests?|__tests__|spec|e2e|cypress|playwright)/)' <<< "$1"
@@ -86,7 +87,8 @@ is_listed_exempt() {
 }
 
 # All test files in the repo, once (tracked + new).
-TEST_POOL=$( { git ls-files; git ls-files --others --exclude-standard; } 2>/dev/null | sort -u \
+ALL_FILES=$( { git -c core.quotePath=false ls-files; git -c core.quotePath=false ls-files --others --exclude-standard; } 2>/dev/null | sort -u)
+TEST_POOL=$(printf '%s\n' "$ALL_FILES" \
   | grep -E '\.(ts|tsx|js|jsx|mjs|cs|py|go|java|vue)$' \
   | grep -iE '(\.spec\.|\.test\.|_test\.|(^|/)test_|Tests?\.cs$|\.Tests/|Test(s|IT)?\.java$|_test\.go$|(^|/)(tests?|__tests__|spec|e2e)/)' || true)
 
@@ -103,23 +105,73 @@ subject_of() {  # subject_of <test-file> → the name it tests: order.spec.ts �
   printf '%s' "$n"
 }
 
-# A file named like a test but with no test in it proves nothing.
-has_case() { grep -qE '(^|[^A-Za-z0-9_])(it|test|describe)(\.[a-z.]+)?[[:space:]]*\(|\[(Fact|Theory|Test|TestMethod|TestCase|Property)|def test|@(Parameterized)?Test|func (Test|Fuzz)' "$1" 2>/dev/null; }
+# A file named like a test but with no test in it proves nothing: an empty describe() or a skipped case is not one.
+has_case() {
+  grep -vE '(^|[^A-Za-z0-9_])((it|test)\.(skip|todo)|x(it|test))[[:space:]]*\(' "$1" 2>/dev/null \
+    | grep -E '(^|[^A-Za-z0-9_])(it|test)(\.[a-z.]+)?[[:space:]]*[(`]|\[(Fact|Theory|Test|TestMethod|TestCase|Property)|def test|@(Parameterized)?Test|func (Test|Fuzz)' >/dev/null
+}
 
 pascal() { awk -F'[-._]' '{ for (i = 1; i <= NF; i++) printf "%s%s", toupper(substr($i,1,1)), substr($i,2) }' <<< "$1"; }
 
-# uses <test-file> <source-stem> → 0 when the test imports or names the source, as a whole word
+# imports_web <test-file> <source-path> → 0 when an import / require / mock in the test resolves to the source
+imports_web() {
+  grep -oE "(from|import|require|[Mm]ock|importActual|importOriginal)[[:space:]]*(<[^>]*>)?[[:space:]]*\(?[[:space:]]*['\"][^'\"]+['\"]" "$1" 2>/dev/null \
+    | sed -E "s/^[^'\"]*['\"]//; s/['\"]$//" | awk -v dir="$(dirname "$1")" -v src="$2" '
+      function strip(p) { sub(/\.(js|jsx|ts|tsx|mjs|vue)$/, "", p); return p }
+      BEGIN { src = strip(src) }
+      { p = strip($0)
+        if (p ~ /^\./) {                                   # ./order · ../orders/order → resolved from the test
+          n = split(dir "/" p, a, "/"); k = 0
+          for (i = 1; i <= n; i++) { if (a[i] == "" || a[i] == ".") continue; if (a[i] == ".." && k > 0) k--; else o[++k] = a[i] }
+          r = ""; for (i = 1; i <= k; i++) r = r (i > 1 ? "/" : "") o[i]
+        } else { r = p; sub(/^[^\/]*\//, "", r) }           # @app/orders/order → everything after the alias
+        if (r == src || (p !~ /^\./ && p ~ /\// && substr("/" src, length(src) + 1 - length(r)) == "/" r)) hit = 1
+      }
+      END { exit !hit }'
+}
+
+# imports_py <test-file> <source-path> → 0 when the test imports that module, folder included
+imports_py() {
+  awk -v src="$2" '
+    function leaf(m) { sub(/.*\./, "", m); return m }
+    function same(m) { sub(/^\.+/, "", m); return m != "" && leaf(m) == leaf(src) && (m == src || substr("." src, length(src) + 1 - length(m)) == "." m) }
+    BEGIN { sub(/\.py$/, "", src); gsub(/\//, ".", src); pkg = src; if (!sub(/\.[^.]*$/, "", pkg)) pkg = "" }
+    { sub(/#.*/, "") }
+    open { names = $0; if (names ~ /\)/) open = 0; gsub(/[(),]/, " ", names); n = split(names, w, " "); for (i = 1; i <= n; i++) if (same(from "." w[i])) hit = 1; next }
+    /^[[:space:]]*from[[:space:]]/ {
+      from = $2; if (same(from)) hit = 1
+      names = $0; sub(/^.*[[:space:]]import[[:space:]]*/, "", names); if (names ~ /\(/ && names !~ /\)/) open = 1
+      gsub(/[(),]/, " ", names); n = split(names, w, " "); for (i = 1; i <= n; i++) if (same(from (from ~ /\.$/ ? "" : ".") w[i])) hit = 1
+    }
+    /^[[:space:]]*import[[:space:]]/ { names = $0; sub(/^[[:space:]]*import[[:space:]]*/, "", names); gsub(/,/, " ", names); n = split(names, w, " "); for (i = 1; i <= n; i++) if (same(w[i])) hit = 1 }
+    END { exit !hit }' "$1"
+}
+
+# uses <test-file> <source-path> → 0 when the test imports the source, or names its type
 uses() {
-  local t="$1" stem="$2" re cls
-  re=$(sed 's/[].[*^$+?(){}|\\]/\\&/g' <<< "$stem")
+  local t="$1" stem cls
+  stem=$(basename "$2"); stem="${stem%.*}"
   case "$(family "$t")" in
     web)
-      grep -qE "['\"/]${re}(\.(js|ts|tsx|jsx|vue))?['\"]" "$t" && return 0       # import … from './order'
+      imports_web "$t" "$2" && return 0
       cls=$(pascal "$stem")                                                    # import { OrderService } from '@app/orders'
-      grep -qE "^[[:space:]]*import .*[^A-Za-z0-9_]${cls}[^A-Za-z0-9_]|^[[:space:]]*(type )?${cls},?[[:space:]]*$" "$t" ;;
-    py)   grep -qE "^[[:space:]]*(from|import) (.*[ .,])?${re}([ .,]|$)" "$t" ;;
-    *)    sed 's#//.*##' "$t" | grep -wF -- "$stem" >/dev/null ;;
+      grep -vE "/$(sed 's/[].[*^$+?(){}|\\]/\\&/g' <<< "$stem")(\.[a-z]+)?['\"]" "$t" \
+        | grep -E "^[[:space:]]*import .*[^A-Za-z0-9_]${cls}[^A-Za-z0-9_]|^[[:space:]]*(type )?${cls},?[[:space:]]*$" >/dev/null ;;
+    py)   imports_py "$t" "$2" ;;
+    *)    sed 's/"[^"]*"//g; s#//.*##' "$t" | grep -wF -- "$stem" >/dev/null ;;
   esac
+}
+
+# belongs <test-file> <source-path> → 0 when a test named after the source is about THIS file. With two
+# utils.ts in the repo, users/utils.spec.ts says nothing about orders/utils.ts.
+belongs() {
+  local n dir
+  n=$(printf '%s\n' "$ALL_FILES" | awk -v b="$(basename "$2" | tr '[:upper:]' '[:lower:]')" '{ f = tolower($0); sub(/.*\//, "", f); if (f == b) n++ } END { print n + 0 }')
+  [ "$n" -gt 1 ] || return 0
+  dir=$(dirname "$2")
+  [ "$(dirname "$1")" = "$dir" ] && return 0
+  [ "$dir" != . ] && case "/$(dirname "$1")/" in *"/${dir##*/}/"*) return 0 ;; esac
+  return 1
 }
 
 has_test() {
@@ -129,13 +181,13 @@ has_test() {
   fam=$(family "$src"); want=$(tr '[:upper:]' '[:lower:]' <<< "$stem")
   while IFS= read -r t; do
     [ -n "$t" ] && [ -f "$t" ] && [ "$(family "$t")" = "$fam" ] || continue
-    if [ "$(subject_of "$t" | tr '[:upper:]' '[:lower:]')" = "$want" ]; then has_case "$t" && return 0; fi
+    if [ "$(subject_of "$t" | tr '[:upper:]' '[:lower:]')" = "$want" ]; then belongs "$t" "$src" && has_case "$t" && return 0; fi
   done <<POOL
 $(grep -iF -- "$stem" <<< "$TEST_POOL")
 POOL
   while IFS= read -r t; do
     [ -n "$t" ] && [ "$(family "$t")" = "$fam" ] || continue
-    uses "$t" "$stem" && has_case "$t" && return 0
+    uses "$t" "$src" && has_case "$t" && return 0
   done <<POOL
 $( [ -n "$TEST_POOL" ] && tr '\n' '\0' <<< "$TEST_POOL" | xargs -0 grep -liF -- "$stem" 2>/dev/null; [ -n "$TEST_POOL" ] && tr '\n' '\0' <<< "$TEST_POOL" | xargs -0 grep -lF -- "$(pascal "$stem")" 2>/dev/null )
 POOL
@@ -146,6 +198,8 @@ MISSING=""; COVERED=0; SKIPPED=0; NEW_TESTS=0
 while IFS= read -r f; do
   [ -z "$f" ] && continue
   case "$f" in
+    '"'*) MISSING="${MISSING}  ❌ $f (unusual file name — rename it)
+"; continue ;;
     *.ts|*.tsx|*.js|*.jsx|*.cs|*.py|*.go|*.java|*.vue) : ;;
     *) SKIPPED=$((SKIPPED + 1)); continue ;;
   esac

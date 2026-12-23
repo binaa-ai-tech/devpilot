@@ -18,9 +18,9 @@ LAYER="${1:-}"; BASE="${2:-}"
 
 changed_files() {
   {
-    [ -n "$BASE" ] && git diff --name-only "${BASE}...HEAD" 2>/dev/null
-    git diff --name-only 2>/dev/null
-    git diff --cached --name-only 2>/dev/null
+    [ -n "$BASE" ] && git -c core.quotePath=false diff --no-renames --name-only "${BASE}...HEAD" 2>/dev/null
+    git -c core.quotePath=false diff --no-renames --name-only 2>/dev/null
+    git -c core.quotePath=false diff --no-renames --cached --name-only 2>/dev/null
   } | sort -u | grep -v '^$' || true
 }
 

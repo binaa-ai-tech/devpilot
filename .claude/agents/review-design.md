@@ -42,7 +42,8 @@ explain it to you. That is the point — judge what is on the page.
 - **Performance** — N+1, unbounded list, blocking call on an async path, work repeated in a loop or a
   render (`rules/performance.md`). Say what grows and how large it gets here.
 - **Reliability** — answer each question in `reliability.txt` from the code: `R-n: yes | no — file:line`.
-  A "no" is 🔴.
+  A "no" is 🔴. If only running something can answer it (`audit.sh`, a rollback tried on a copy), write
+  `R-n: needs a command — <which>`: the lead runs it. Never guess a yes or a no.
 - **Names, comments, docs** — a misleading name, a comment or document that is now false. "What" comments
   are a 🟡.
 - **Good things** — name one thing done well, if there is one. It tells the author what to keep.

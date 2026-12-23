@@ -138,10 +138,18 @@ release_start() {
   info "When ready: bash scripts/git-flow.sh release-finish $version"
 }
 
+# push_tag <version> <commit> <Release|Hotfix> — tag it on origin unless that is already done
+push_tag() {
+  if git ls-remote --exit-code --tags origin "refs/tags/v$1" >/dev/null 2>&1; then info "tag v$1 already on origin"; return 0; fi
+  git tag -a "v$1" "$2" -m "$3 v$1" 2>/dev/null || true
+  git push -q origin "refs/tags/v$1" || error "could not push tag v$1"
+  info "tagged v$1 at $(git rev-parse --short "v$1^{commit}")"
+}
+
 # =============================================================================
 # finish_via_prs <branch> <version> <Release|Hotfix>
 # Protected main/develop only change through PRs, so a release/hotfix finishes as:
-#   1. PR <branch> → main (merge commit, branch kept) · 2. tag v<version> on main
+#   1. PR <branch> → main (merge commit, branch kept) · 2. tag v<version> on main (a hotfix: its own tip, first)
 #   3. PR <branch> → develop (merge commit)           · 4. delete <branch>
 # Every step checks whether it is already done, so re-running after a PR merges
 # (checks or an approval were pending) simply continues.
@@ -155,6 +163,10 @@ finish_via_prs() {
   git checkout -q "$branch" || error "Branch $branch not found."
 
   merged_into() { git fetch -q origin "$1" 2>/dev/null; git merge-base --is-ancestor "origin/$branch" "origin/$1" 2>/dev/null; }
+
+  # A hotfix is tagged first, at its own tip: that commit is what the pipeline built and production runs.
+  # main can hold more (a release that was rolled back, work not deployed yet), and a tag there would ship it.
+  if [ "$kind" = Hotfix ]; then push_tag "$version" "origin/$branch" "$kind"; fi
 
   section "1/4 · $branch → main"
   if merged_into main; then info "already in main"
@@ -170,13 +182,8 @@ finish_via_prs() {
   fi
 
   section "2/4 · tag v$version"
-  if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null 2>&1; then info "tag v$version already on origin"
-  else
-    git fetch -q origin main
-    git tag -a "v$version" "origin/main" -m "$kind v$version" 2>/dev/null || true
-    git push -q origin "v$version" || error "could not push tag v$version"
-    info "tagged v$version on main"
-  fi
+  git fetch -q origin main
+  push_tag "$version" "origin/main" "$kind"
 
   section "3/4 · $branch → $DEVELOP"
   if merged_into "$DEVELOP"; then info "already in $DEVELOP"
@@ -264,9 +271,10 @@ hotfix_start() {
   if [ -n "$from" ]; then
     git rev-parse -q --verify "refs/tags/$from" >/dev/null || error "Tag $from does not exist (git tag -l 'v*')."
   else
-    from=$(git describe --tags --abbrev=0 --match 'v[0-9]*' origin/main 2>/dev/null || true)
+    # Highest vX.Y.Z of all tags, not only those on main: the last hotfix may still wait for its PR into main.
+    from=$(git tag -l 'v[0-9]*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
     if [ -z "$from" ]; then
-      warn "No v* tag on main yet — branching from main. Check that main is what runs in production."
+      warn "No v* tag yet — branching from main. Check that main is what runs in production."
       from="origin/main"
     fi
   fi
@@ -292,13 +300,13 @@ hotfix_finish() {
 
   section "Finishing hotfix: $branch → v$version"
 
+  info "Tagging v$version (what production runs)..."
+  git tag -a "v${version}" "$branch" -m "Hotfix v${version}"
+
   info "Merging $branch → main..."
   git checkout main
   git pull origin main
   git merge --no-ff "$branch" -m "chore(git): merge $branch into main"
-
-  info "Tagging v$version..."
-  git tag -a "v${version}" -m "Hotfix v${version}"
 
   info "Merging $branch → $DEVELOP..."
   git checkout "$DEVELOP"

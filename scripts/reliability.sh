@@ -61,20 +61,20 @@ items() {
 
 changed_files() {
   local ref="$1"
-  { [ -n "$ref" ] && git diff --name-only "$ref"...HEAD 2>/dev/null
-    git diff --name-only HEAD 2>/dev/null
-    git ls-files --others --exclude-standard 2>/dev/null; } | sort -u | grep -v '^$' || true
+  { [ -n "$ref" ] && git -c core.quotePath=false diff --no-renames --name-only "$ref"...HEAD 2>/dev/null
+    git -c core.quotePath=false diff --no-renames --name-only HEAD 2>/dev/null
+    git -c core.quotePath=false ls-files --others --exclude-standard 2>/dev/null; } | sort -u | grep -v '^$' || true
 }
 
 # changed_lines <ref> → "path<TAB>+|-line" for every added/removed line (untracked files: every line)
 changed_lines() {
   local ref="$1" f
-  { [ -n "$ref" ] && git diff -U0 --no-color "$ref"...HEAD 2>/dev/null
-    git diff -U0 --no-color HEAD 2>/dev/null; } | awk '
-      /^\+\+\+ / { f = $2; sub(/^b\//, "", f); next }
+  { [ -n "$ref" ] && git -c core.quotePath=false diff --no-renames -U0 --no-color "$ref"...HEAD 2>/dev/null
+    git -c core.quotePath=false diff --no-renames -U0 --no-color HEAD 2>/dev/null; } | awk '
+      /^\+\+\+ / { f = substr($0, 5); sub(/\t$/, "", f); sub(/^b\//, "", f); next }
       /^--- /    { next }
       /^[+-]/    { if (f != "" && f != "/dev/null") print f "\t" $0 }'
-  git ls-files --others --exclude-standard 2>/dev/null | while IFS= read -r f; do
+  git -c core.quotePath=false ls-files --others --exclude-standard 2>/dev/null | while IFS= read -r f; do
     [ -f "$f" ] && grep -Iq . "$f" 2>/dev/null && sed "s|^|$f	+|" "$f"
   done
 }

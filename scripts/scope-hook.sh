@@ -30,7 +30,8 @@ if command -v jq >/dev/null 2>&1; then
   BASH_CMD=$(printf '%s' "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null)
 else
   FP=$(printf '%s' "$INPUT" | grep -oE '"file_path"[[:space:]]*:[[:space:]]*"[^"]+"' | head -1 | sed 's/.*"file_path"[[:space:]]*:[[:space:]]*"//; s/"$//')
-  BASH_CMD=$(printf '%s' "$INPUT" | sed -n 's/.*"command"[[:space:]]*:[[:space:]]*"\(.*\)".*/\1/p' | head -1)
+  BASH_CMD=$(printf '%s' "$INPUT" | tr '\n' ' ' | grep -oE '"command"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' | head -1 \
+    | awk '{ sub(/^"command"[[:space:]]*:[[:space:]]*"/, ""); sub(/"$/, ""); gsub(/\\n/, "\n"); gsub(/\\t/, " "); gsub(/\\"/, "\""); gsub(/\\\\/, "\\"); print }')
 fi
 if [ -n "$BASH_CMD" ]; then
   if [ -f "$RULES_LOCK" ] && [ -f "$ROOT/scripts/rules-guard.sh" ]; then

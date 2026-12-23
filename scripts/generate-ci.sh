@@ -287,7 +287,7 @@ cat <<'YML'
         run: STRICT=1 bash scripts/test-guard.sh "origin/${{ github.base_ref }}"
 
       - name: dependency audit — no new high/critical CVEs
-        run: STRICT=1 bash scripts/audit.sh
+        run: bash scripts/audit.sh --install-tools && STRICT=1 bash scripts/audit.sh
 
       - name: version is ahead of the target (parallel deliveries never reuse a version)
         if: github.event_name == 'pull_request' && github.base_ref != 'main'
@@ -408,7 +408,7 @@ cat <<'YML'
       - script: STRICT=1 bash scripts/test-guard.sh "origin/${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}"
         condition: eq(variables['Build.Reason'], 'PullRequest')
         displayName: test-guard — every changed source file has a covering test
-      - script: STRICT=1 bash scripts/audit.sh
+      - script: bash scripts/audit.sh --install-tools && STRICT=1 bash scripts/audit.sh
         displayName: dependency audit — no new high/critical CVEs
       - script: bash scripts/version.sh verify --ref "origin/${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}"
         condition: and(eq(variables['Build.Reason'], 'PullRequest'), ne(variables['System.PullRequest.TargetBranch'], 'refs/heads/main'))

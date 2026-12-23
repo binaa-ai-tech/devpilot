@@ -39,8 +39,9 @@ dotnet new xunit -n Shop.Api.Tests -o tests/Shop.Api.Tests >/dev/null
 SLN=$(ls Shop.sln* | head -1)
 dotnet sln "$SLN" add api/Shop.Api.csproj tests/Shop.Api.Tests/Shop.Api.Tests.csproj >/dev/null
 dotnet add tests/Shop.Api.Tests reference api/Shop.Api.csproj >/dev/null
-dotnet add api package Microsoft.EntityFrameworkCore.SqlServer >/dev/null
-dotnet add api package Microsoft.EntityFrameworkCore.Design >/dev/null
+# EF Core follows the target framework: without a version NuGet takes the newest (11 needs net11.0).
+dotnet add api package Microsoft.EntityFrameworkCore.SqlServer --version "10.0.*" >/dev/null
+dotnet add api package Microsoft.EntityFrameworkCore.Design --version "10.0.*" >/dev/null
 cat > api/ShopDbContext.cs <<'CS'
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;

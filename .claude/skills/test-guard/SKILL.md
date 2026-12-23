@@ -23,9 +23,10 @@ every changed source file has a covering test, run by `scripts/test-guard.sh`.
 A changed source file is covered when a test file **in the same language** that contains at
 least one real test case either:
 - is named after it exactly (`foo.ts → foo.spec.ts`, `Foo.cs → FooTests.cs`, `foo.py → test_foo.py`,
-  `foo.go → foo_test.go`, `Foo.java → FooTest.java`) — `reorder-list.spec.ts` does not cover `order.ts`; or
-- really uses it: imports the module (TS / Python) or names the type (`new Foo(`, `Foo<…>` in C# / Java).
-  A mention in a comment does not count.
+  `foo.go → foo_test.go`, `Foo.java → FooTest.java`) — `reorder-list.spec.ts` does not cover `order.ts`, and with two `utils.ts` in the repo the test must sit in the
+  same folder or a folder of the same name; or
+- really uses it: imports the module, folder included (TS / Python), or names the type (`new Foo(`, `Foo<…>` in C# / Java).
+  A mention in a comment or a string does not count. An empty `describe` or a skipped case is not a test.
 
 New files count before they are staged. The guard checks existence and use, not quality — pairing it with the mutation mindset
 (`test-design`) is what makes the coverage real.
@@ -45,6 +46,8 @@ src/models/*.enums.ts          # enums only
 - The list is reviewed like code: the exemption and its reason are in the
   diff. A justification written only in the PR description does not count.
 - Prefer an exact path; a glob can hide logic added later.
+- A build may add an entry, but the PR is then opened for a human and not merged automatically
+  (`rules-guard.sh touched`).
 - It is the exception, not the routine. Three new entries in one PR is a smell.
 - `TEST_GUARD_EXEMPT=<file>` points the guard at another list.
 

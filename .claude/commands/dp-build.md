@@ -22,7 +22,7 @@ eval "$(bash scripts/resolve-model.sh suggest "<sprint name + story summaries>")
 ```
 Agents run on their role model (`.claude/agents/*.md`); when `TIER=power`, spawn the
 implementation agents with `model: "opus"`; when `TIER=lite`, with `model: "haiku"` (if one fails twice, finish
-on the role model). Reviewers keep their own model either way.
+on the role model). Reviewers never go down to `lite`; on `power` they run on Opus too (`lead-review.md`).
 
 ---
 
@@ -76,7 +76,8 @@ refresh `docs/plans/<slug>.md` from the requirements. **Reuse the saved scope**
 (`docs/tasks/<slug>-scope.md`); only if missing: `bash scripts/scope.sh --save <slug> "<summary>"`.
 Decide the layers each Story touches (frontend / backend / DB).
 
-**L Stories** (or `spec_review: always`): run EGM's **implementation-readiness** stage on the plan
+**A Story that turns out L** is not built: drop it from this sprint, report it, and send it back to be split
+(`definition-of-ready` → Sizing). With `spec_review: always`, run EGM's **implementation-readiness** stage on the plan
 before any code — `.devpilot/egm/skills/egm-review/SKILL.md` with `Step: 9` on
 `docs/plans/<slug>.md`, artifact directory `docs/specs/<slug>/`. Fix its 🔴 Blockers in the plan
 once; anything still open goes into the implementation prompt as a known risk.
@@ -142,8 +143,9 @@ Commit the evidence with the work: `git add docs/tasks/*-evidence docs/feature-m
 `.devpilot/prompts/team/lead-review.md` (loaded with `bash scripts/rules-guard.sh show`): it builds the
 packet, spawns the independent `review-*` agents, has `review-verifier` check each finding, and writes
 `docs/reviews/<SPRINT_SLUG>.md`. 🔴 findings go to the layer's developer agent, then back to the same
-reviewers — at most 2 rounds. `bash scripts/rules-guard.sh touched` exits 1 → the diff edits its own
-checks: the review and the PR body start with the banner it prints, and the PR is never auto-merged.
+reviewers — at most 2 rounds. `bash scripts/rules-guard.sh touched` not exiting 0 → the diff edits its own
+checks (a new `test-guard.exempt` entry counts): the review and the PR body start with the banner it prints, and
+`open-pr.sh` opens the PR without merging it. That is the end of the run: report it and leave it to a human.
 Then every gate, in this order — any failure stops the PR:
 ```bash
 STRICT=1 bash scripts/test-guard.sh && STRICT=1 bash scripts/audit.sh || exit 1
