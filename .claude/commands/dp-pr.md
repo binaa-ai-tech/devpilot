@@ -40,7 +40,11 @@ The contract is `.claude/skills/auto-merge/SKILL.md` — read it first.
 BASE_BRANCH=$(grep '^base_branch:' project.config.md | head -1 | awk '{print $2}' | tr -d '"')
 MERGE_POLICY=$(grep '^merge_policy:' project.config.md | head -1 | awk '{print $2}')
 ```
-Fetch the PR (table above). **Before you check out its branch**, from your own checkout:
+Fetch the PR (table above). **Disarm it before anything is pushed:** the host compares the
+head only once, when the merge is asked for, so a PR that waits with auto-merge on would merge your next push
+unreviewed. `gh pr merge <n> --disable-auto` · Azure `bash scripts/azdo.sh pr-disarm <id>` · no `gh`: MCP
+`disable_pr_auto_merge` if you have it, else ask the user to switch it off. Then, **before you check out its branch**,
+from your own checkout:
 ```bash
 git fetch origin "$BASE_BRANCH" "+refs/pull/<n>/head:refs/devpilot/pr-<n>"   # Azure Repos: fetch the PR's source commit id
 git rev-parse "refs/devpilot/pr-<n>"                                         # must equal the head SHA in the PR details
@@ -125,9 +129,8 @@ All ladder gates green on the **head commit** (build/tests, audit, `review.sh ga
   `azdo.sh pr-show <id>` until `STATUS=completed`; `head-moved` → review the new commits; `unprotected` → stop and
   say that the branch needs a build policy. A "not mergeable" / conflicts answer is a
   red gate, not a merge.
-- **Armed is not merged.** The host compares the head once, when the merge is asked for; a later push would merge
-  unreviewed. Another push needed → disarm first (`gh pr merge <n> --disable-auto`; Azure: cancel auto-complete on the
-  PR page). Once it has merged, check that the PR's last head is the reviewed SHA; if not, tell the user at once.
+- **Armed is not merged.** Another push needed → disarm again first (Step 0). Once it has merged, check that the PR's
+  last head is the reviewed SHA; if not, tell the user at once.
 
 ## Step 4 — Close (after a confirmed merge)
 

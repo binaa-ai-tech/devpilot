@@ -82,20 +82,36 @@ is_noise() {
     && git show "HEAD:$1" 2>/dev/null | awk 'NR <= 10 && tolower($0) ~ /generated|do not edit/ { f = 1 } END { exit !f }'   # reads to the end: head would break the pipe on a big file
 }
 
-# foreign_links <lockfile> <base ref> → what the added lines install from anywhere but the usual registries
+# npm_sources <commit> <lockfile> → every place npm installs from, one per line. Parsed as JSON: how a value is
+# spelled, escaped or spread over lines cannot hide it. "link:" marks a folder of the repository itself.
+npm_sources() {
+  git show "$1:$2" 2>/dev/null | jq -r '[ .. | objects
+    | (if .link == true then (.resolved | strings | "link:" + .) else (.resolved, .tarball) end),
+      ((.version, ((.dependencies, .devDependencies, .optionalDependencies) | objects | .[]))
+        | strings | select(test("[/:]") and (test("^(npm|workspace):") | not)))
+    ] | map(strings | gsub("[[:space:]]"; "_")) | unique | .[]' 2>/dev/null
+}
+
+# foreign_links <lockfile> <base ref> → what the change installs from anywhere but the usual registries
 foreign_links() {
-  local usual='https://(registry\.npmjs\.org|registry\.yarnpkg\.com|files\.pythonhosted\.org|pypi\.org|api\.nuget\.org)' added v
-  # A sponsor or home page link installs nothing: drop that one value, never the line it stands on.
-  # Bytes, not characters: one invalid byte must not make grep or sed stop reading (-a, LC_ALL=C).
-  local LC_ALL=C; export LC_ALL
-  # JSON may write a slash as \/ and any character as \uXXXX: undo the first, report the second.
-  added=$(gd --text "$2"...HEAD -- ":(top,literal)$1" | grep -a '^+' | sed -E 's#\\/#/#g; s/"(url|homepage|funding)"[[:space:]]*:[[:space:]]*"[^"]*"//g')
-  {
-    grep -aoE '[A-Za-z][A-Za-z+]*:(\\\\|/)+[^/" ]+|(github|gitlab|bitbucket|gist):[A-Za-z0-9][^" ]*|git@[^:/" ]+:|\\u[0-9A-Fa-f]{4}' <<< "$added" | grep -avE "^$usual\$"
-    # npm also takes user/repo and https:/host: a "resolved" is a usual registry, a folder of this repository, or foreign.
-    grep -aoE '"?resolved"?:?[[:space:]]*"[^"]*"' <<< "$added" | sed -E 's/^[^"]*("resolved"[^"]*)?"//; s/"$//' | grep -avE "^$usual/|://" \
-      | while IFS= read -r v; do [ -n "$v" ] && ! git cat-file -e "HEAD:${v#file:}" 2>/dev/null && printf '%s\n' "$v"; done
-  } | sort -u | tr '\n' ' '
+  local usual='https://(registry\.npmjs\.org|registry\.yarnpkg\.com|files\.pythonhosted\.org|pypi\.org|api\.nuget\.org)' dir=. now was v
+  local LC_ALL=C; export LC_ALL   # bytes, not characters: one invalid byte must not make grep stop reading (-a)
+  git cat-file -e "HEAD:$1" 2>/dev/null || return 0
+  case "$1" in
+    *package-lock.json|*npm-shrinkwrap.json)
+      now=$(npm_sources HEAD "$1") || { echo "(could not be read: broken JSON, or jq is missing) "; return 0; }
+      was=$(npm_sources "$(git merge-base "$2" HEAD)" "$1")
+      case "$1" in */*) dir="${1%/*}" ;; esac
+      while IFS= read -r v; do
+        [ -n "$v" ] && ! grep -qxF -- "$v" <<< "$was" && ! grep -qE "^$usual/" <<< "$v" || continue
+        case "$v" in link:*|file:*) v="${v#link:}"; [ -n "$(git -C "$dir" ls-files -- ":(literal)${v#file:}" 2>/dev/null)" ] && continue ;; esac
+        printf '%s ' "$v"
+      done <<< "$now" ;;
+    *)
+      gd --text "$2"...HEAD -- ":(top,literal)$1" | grep -a '^+' \
+        | grep -aoE '[A-Za-z][A-Za-z+]*:(\\\\|/)+[^/" ]+|(github|gitlab|bitbucket|gist):[A-Za-z0-9][^" ]*|git@[^:/" ]+:|\\[ux][0-9A-Fa-f]{2,4}|^\+ +resolved +"[^":]*"' \
+        | sort -u | grep -avE "^$usual\$" | tr '\n' ' ' ;;
+  esac
 }
 
 cmd_packet() {

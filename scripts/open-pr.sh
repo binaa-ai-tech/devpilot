@@ -26,7 +26,7 @@ if [ -z "$BASE" ] || [ -z "$TITLE" ]; then
   exit 1
 fi
 shift 3 || shift $#
-MERGE=1; ITEMS=""; METHOD="squash"; KEEP=0
+MERGE=1; HELD=0; ITEMS=""; METHOD="squash"; KEEP=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-merge) MERGE=0; shift ;;
@@ -54,14 +54,22 @@ esac
 # shellcheck source=devpilot-lib.sh
 . "$DIR/devpilot-lib.sh"
 [ "$(dp_cfg merge_policy)" = "pr-only" ] && MERGE=0
-if [ "$MERGE" = 1 ] && [ -n "$EDITS" ]; then MERGE=0; printf '%s\nℹ️  opened for human review — not merged\n' "$EDITS" >&2; fi
+if [ "$MERGE" = 1 ] && [ -n "$EDITS" ]; then MERGE=0; HELD=1; printf '%s\nℹ️  opened for human review — not merged\n' "$EDITS" >&2; fi
 
 git push -u origin "$BRANCH" >/dev/null 2>&1 || echo "⚠️  push of $BRANCH failed — PR may not open" >&2
+
+# gh_disarm <pr> → switch a waiting auto-merge off; says so loudly when it is still on, or nobody can tell
+gh_disarm() {
+  gh pr merge "$1" --disable-auto >/dev/null 2>&1
+  [ "$(gh pr view "$1" --json autoMergeRequest -q '.autoMergeRequest == null' 2>/dev/null)" = true ] \
+    || echo "❌ auto-merge of PR $1 may still be on — switch it off on the PR page NOW, or it merges what nobody reviewed." >&2
+}
 
 case "$(bash "$DIR/git-host.sh")" in
   azure)
     PR_URL=$(bash "$DIR/azdo.sh" pr-create "$BASE" "$TITLE" "$BODY_SRC" --items "$ITEMS") || exit 1
     echo "$PR_URL"
+    [ "$HELD" = 0 ] || bash "$DIR/azdo.sh" pr-disarm "${PR_URL##*/}"   # armed by an earlier run
     [ "$MERGE" = 1 ] || exit 3
     AZ_OPTS=(--head "$(git rev-parse HEAD)"); [ "$METHOD" = "merge" ] && AZ_OPTS+=(--merge-commit); [ "$KEEP" = 1 ] && AZ_OPTS+=(--keep-branch)
     bash "$DIR/azdo.sh" pr-complete "${PR_URL##*/}" "${AZ_OPTS[@]}" >&2
@@ -74,12 +82,13 @@ case "$(bash "$DIR/git-host.sh")" in
       [ -z "$PR_URL" ] && PR_URL=$(gh pr view --json url -q .url 2>/dev/null)
       [ -z "$PR_URL" ] && { echo "ERROR: could not create PR for $BRANCH → $BASE" >&2; exit 1; }
       echo "$PR_URL"
+      [ "$HELD" = 0 ] || gh_disarm "${PR_URL##*/}"   # armed by an earlier run
       [ "$MERGE" = 1 ] || exit 3
       GH_OPTS=("--$METHOD" --match-head-commit "$(git rev-parse HEAD)"); [ "$KEEP" = 0 ] && GH_OPTS+=(--delete-branch)
       gh pr merge "${PR_URL##*/}" "${GH_OPTS[@]}" >/dev/null 2>&1 && exit 0
       TIP=$(gh pr view "${PR_URL##*/}" --json headRefOid -q .headRefOid 2>/dev/null)
       if [ -n "$TIP" ] && [ "$TIP" != "$(git rev-parse HEAD)" ]; then
-        gh pr merge "${PR_URL##*/}" --disable-auto >/dev/null 2>&1
+        gh_disarm "${PR_URL##*/}"
         echo "not merged: the PR is at $TIP, this checkout is at $(git rev-parse HEAD). Pull $BRANCH and review what is new." >&2
         exit 3
       fi

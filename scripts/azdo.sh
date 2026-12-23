@@ -13,6 +13,7 @@
 #   pr-show <id>        STATUS= MERGE_STATUS= POLICIES_* URL= (key=value lines)
 #   pr-complete <id> [--head <reviewed-sha>] [--merge-commit] [--keep-branch]
 #                       auto-complete (squash + delete branch by default); exit 0 merged, 3 not merged: armed and waiting, head-moved or unprotected
+#   pr-disarm <id>      switch a waiting auto-complete off (before you push again)
 #   pr-threads <id>     active review threads (TSV: thread-id  file:line  author  text)
 #   pr-reply <id> <thread-id> <text> [--resolve]
 #   ci <pr-id|branch> [--log]   latest pipeline run (+ failed-step log tails)
@@ -82,6 +83,13 @@ _az() {
   rm -f "$tmp"; return 1
 }
 _patch() { _az PATCH "$1" "$2" "application/json-patch+json"; }
+
+# _disarm <pr-id> → switch a waiting auto-complete off; says so loudly when that fails
+_disarm() {
+  _az PATCH "$REPO_API/pullrequests/$1?$V" '{"autoCompleteSetBy":{"id":"00000000-0000-0000-0000-000000000000"}}' >/dev/null && return 0
+  echo "❌ auto-complete of PR $1 could not be switched off — cancel it on the PR page NOW, or it merges what nobody reviewed." >&2
+  return 1
+}
 
 _id() { printf '%s' "$1" | grep -oE '[0-9]+' | tail -1; }
 _text_or_file() { if [ -f "$1" ]; then cat "$1"; else printf '%s' "$1"; fi; }
@@ -319,6 +327,9 @@ case "$cmd" in
     echo "URL=$R_ORG/$(dp_urlenc "$R_PROJ")/_git/$(dp_urlenc "$R_REPO")/pullrequest/$ID"
     ;;
 
+  pr-disarm)
+    _disarm "$(_id "${1:?pr-id}")" ;;
+
   pr-complete)
     ID=$(_id "${1:?pr-id}"); STRATEGY="squash"; DELETE=true; WANT=""; shift
     while [ $# -gt 0 ]; do case "$1" in
@@ -329,12 +340,8 @@ case "$cmd" in
     # Azure compares nothing by itself: an auto-complete armed for the reviewed commit would merge a later one.
     head_moved() {
       [ -n "$WANT" ] && [ "$1" != "$WANT" ] || return 1
-      if _az PATCH "$REPO_API/pullrequests/$ID?$V" '{"autoCompleteSetBy":{"id":"00000000-0000-0000-0000-000000000000"}}' >/dev/null; then
-        echo "not merged, auto-complete is off: the PR is at $1, the reviewed commit is $WANT. Review the new commits, or run again if you have just pushed." >&2
-      else
-        echo "❌ the PR is at $1, the reviewed commit is $WANT, and auto-complete could not be switched off — cancel it on the PR page NOW." >&2
-      fi
-      echo "head-moved"
+      echo "not merged: the PR is at $1, the reviewed commit is $WANT. Review the new commits, or run again if you have just pushed." >&2
+      _disarm "$ID"; echo "head-moved"
     }
     head_moved "$(echo "$R" | jq -r '.lastMergeSourceCommit.commitId // "unknown"')" && exit 3
     # Without a build-validation policy, auto-complete would merge instantly with no
@@ -358,7 +365,7 @@ case "$cmd" in
       case "$S" in
         completed*) [ -z "$WANT" ] || [ "$TIP" = "$WANT" ] || echo "⚠️  merged at ${TIP:-an unknown commit}, not at the reviewed $WANT — review what came in." >&2
                     echo "merged"; exit 0 ;;
-        *conflicts*) echo "conflicts"; exit 1 ;;
+        *conflicts*) _disarm "$ID"; echo "conflicts"; exit 1 ;;   # the commit that solves them is not reviewed yet
       esac
       [ -z "$TIP" ] || { head_moved "$TIP" && exit 3; }
       sleep 10; T=$((T + 10))

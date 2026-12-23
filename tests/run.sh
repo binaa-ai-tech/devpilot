@@ -203,6 +203,7 @@ ERR=$( cd "$D" && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" 
 assert_code "$RC" "3" "a PR that edits a gate script is opened, never merged"
 assert_contains "$ERR" "scripts/audit.sh" "…and says which check it edits"
 assert_eq "$(grep -c mergeStrategy "$MOCK_LOG")" "0" "…auto-complete is not armed"
+assert_contains "$(cat "$MOCK_LOG")" '00000000-0000-0000-0000-000000000000' "…and one from an earlier run is switched off"
 ( cd "$D" && printf '#!/bin/sh\nexit 0\n' > scripts/rules-guard.sh && git commit -qam "chore: guard" ); : > "$MOCK_LOG"
 ( cd "$D" && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" >/dev/null 2>&1 ); assert_code "$?" "3" "…also when the branch disarmed its own guard"
 ( cd "$D" && git reset -q --hard HEAD~1 && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" --merge-commit >/dev/null 2>&1 ); assert_code "$?" "3" "--merge-commit skips the check for release branches only"
@@ -225,6 +226,11 @@ assert_contains "$(cat "$MOCK_LOG")" '"autoCompleteSetBy":{"id":"00000000-0000-0
 rm -f "$MOCK_LOG.merged"; : > "$MOCK_LOG"
 OUT=$( cd "$D" && MOCK_HEAD_AFTER=0123abc PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" 2>&1 ); assert_code "$?" "3" "azure: a push while auto-complete waits stops it"
 assert_contains "$(cat "$MOCK_LOG")" '00000000-0000-0000-0000-000000000000' "…by switching it off"
+again() { rm -f "$MOCK_LOG.merged"; : > "$MOCK_LOG"; OUT=$( cd "$D" && env "$@" PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" 2>&1 ); }
+again MOCK_HEAD_AFTER=0123abc MOCK_NO_DISARM=1; assert_contains "$OUT" "could not be switched off" "…and when that fails, a person is told to do it"
+again MOCK_HEAD_AFTER=0123abc MOCK_ST_AFTER=completed; assert_contains "$OUT" "not at the reviewed" "azure: a merge at another commit is reported"
+again MOCK_CONFLICT=1; assert_code "$?" "1" "azure: conflicts are an error"
+assert_contains "$(cat "$MOCK_LOG")" '00000000-0000-0000-0000-000000000000' "…and the commit that solves them does not merge by itself"
 # Branch policies + environments
 : > "$MOCK_LOG"
 ( cd "$D" && PATH="$MOCKBIN:$PATH" bash scripts/azdo.sh protect develop --reviewers 1 --build 55 >/dev/null 2>&1 ); RC=$?
@@ -409,6 +415,7 @@ assert_contains "$(git -C "$W/app" branch --show-current)" "msk-11" "…and stay
 ( cd "$W/app" && git push -q origin HEAD:refs/heads/feature/late && git checkout -q -b feature/late && echo l > late.txt && git add -A && git commit -qm late && git push -q origin feature/late && git reset -q --hard HEAD~1 \
   && PATH="$FG:$PATH" bash scripts/open-pr.sh develop "t" "b" >/dev/null 2>"$W/err" ); assert_code "$?" "3" "github: a commit pushed after the review is not merged"
 assert_contains "$(cat "$W/err")" "this checkout is at" "…and says why"; [ -s "$W/gh/disarmed" ] && ok "…a waiting auto-merge is switched off" || no "…a waiting auto-merge is switched off"
+( cd "$W/app" && FAKE_GH_STUCK=1 PATH="$FG:$PATH" bash scripts/open-pr.sh develop "t" "b" >/dev/null 2>"$W/err" ); assert_contains "$(cat "$W/err")" "may still be on" "…and when it stays on, a person is told to do it"
 assert_eq "$(git -C "$W/origin.git" ls-tree --name-only develop | grep -c late)" "0" "…develop does not have it"
 ( cd "$W/app" && git checkout -q hotfix/msk-11-rolled-back && git branch -qD feature/late )
 ( cd "$W/app" && FAKE_GH_BLOCK=1 PATH="$FG:$PATH" bash scripts/git-flow.sh hotfix-finish 1.6.1 >/dev/null 2>&1 ); assert_code "$?" "3" "hotfix-finish waits for the PR into main"
@@ -868,7 +875,8 @@ printf '{\n  "workspaces": [\n    "pk/*"\n  ]\n}\n' > "$A/package.json"; echo '{
 OUT=$(audit); assert_contains "$OUT" "tools/web/package.json: NOT VERIFIED" "audit: a folder outside the yarn workspaces is not covered"
 assert_eq "$(grep -c 'pk/one' <<< "$OUT")" "0" "…a workspace is"
 printf '{\n  "workspaces": {"nohoist": ["**/x"], "packages": ["pk/*"]},\n  "scripts": {"workspaces": "echo"},\n  "knip": {"workspaces": {"pk/one": {}}}\n}\n' > "$A/package.json"; OUT=$(audit)
-assert_eq "$(grep -c 'pk/one' <<< "$OUT")" "0" "…also when nohoist comes before packages"; rm -rf "$A/pk" "$A/tools" "$A/yarn.lock" "$A/package.json"
+assert_eq "$(grep -c 'pk/one' <<< "$OUT")" "0" "…also when nohoist comes before packages"
+printf '{"knip": {"workspaces": {"x": {}}}, "workspaces" : ["pk/*"]}\n' > "$A/package.json"; OUT=$(audit); assert_eq "$(grep -c 'pk/one' <<< "$OUT")" "0" "…and when another tool has a key of that name"; rm -rf "$A/pk" "$A/tools" "$A/yarn.lock" "$A/package.json"
 printf '[project]\nname = "x"\ndependencies = ["y"]\n' > "$A/pyproject.toml"; : > "$F/pip.args"
 echo 'fastapi==0.1' > "$A/requirements.txt"; audit >/dev/null
 assert_eq "$(wc -l < "$F/pip.args" | tr -d ' ')" "2" "a pyproject with its own dependencies is scanned beside a requirements.txt"
@@ -2008,10 +2016,17 @@ assert_contains "$(cat "$PK/PACKET.md")" "https://evil.example" "a lockfile that
 ( cd "$D" && git reset -q --hard HEAD~1 && printf '{"a": {"resolved": "git+ssh://git@evil.example/a.git"},\n"funding": {\n"url": "https://github.com/sponsors/x"}}\n' > package-lock.json && git commit -qam "chore: lock" ); rv packet r1 >/dev/null
 assert_contains "$(cat "$PK/PACKET.md")" "git+ssh://git@evil.example" "…over any protocol"
 assert_eq "$(grep -c 'github.com' "$PK/PACKET.md")" "0" "…but a sponsor link is no alarm"
-for L in '"funding": {}, "resolved": "https://evil.example/x.tgz"' '"funding": "x", "resolved": "https:\/\/evil.example/x.tgz"' '"url": "https://a.example", "resolved": "HTTPS://evil.example/x.tgz"' '"resolved": "git@evil.example:a.git"' '"resolved": "https:\u002f\u002fevil.example/x.tgz"' '"resolved": "https:/evil.example/x.tgz"' '"resolved": "evil/pkg#abc"' 'resolved "evil/pkg#abc"'; do
-  ( cd "$D" && git reset -q --hard HEAD~1 && printf '{"a": {\n%s\n}}\n' "$L" > package-lock.json && git commit -qam "chore: lock" ); OUT=$(rv packet r1)
-  assert_contains "$OUT" "package-lock.json adds links to" "a foreign download is seen however the line is written: $L"
+lock() { ( cd "$D" && git reset -q --hard HEAD~1 && mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" > "$1" && git add -A && git commit -qm "chore: lock" ); OUT=$(rv packet r1); }
+for L in '"funding": {}, "resolved": "https://evil.example/x.tgz"' '"resolved": "https:\/\/evil.example/x.tgz"' '"resolved": "HTTPS://evil.example/x.tgz"' '"resolved": "git@evil.example:a.git"' \
+  '"resolved": "https:\u002f\u002fevil.example/x.tgz"' '"resolved": "https:/evil.example/x.tgz"' '"resolved": "evil/pkg#abc"' '"resolved" : "evil/pkg#abc"' $'"resolved":\n"evil/pkg#abc"' '"r\u0065solved": "evil/pkg"' \
+  '"resolved": "https:evil.example/x?https://registry.npmjs.org/"' '"resolved": "https://registry.npmjs.org@evil.example/x"' '"version": "github:evil/pkg"' '"dependencies": {"b": "evil/pkg"}' '"link": true, "resolved": "nowhere"' '"resolved": "x", }'; do
+  lock package-lock.json "{\"packages\": {\"node_modules/a\": {$L}}}"
+  assert_contains "$OUT" "package-lock.json adds links to" "a foreign download is seen however it is written: $L"
 done
+lock yarn.lock "$(printf 'a@1:\n  resolved "evil/pkg#abc"')"; assert_contains "$OUT" "yarn.lock adds links to" "…in a yarn.lock too"
+lock packages.lock.json '{"dependencies": {"net10.0": {"A": {"type": "Direct", "resolved": "1.2.3"}}}}'; assert_contains "$OUT" "TIER=single" "a NuGet lockfile with plain versions is no alarm"
+lock web/package-lock.json '{"packages": {"": {"dependencies": {"b": "^1.0.0", "c": "npm:d@1"}}, "node_modules/b": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/b/-/b.tgz", "funding": {"url": "https://github.com/sponsors/b"}}, "node_modules/s": {"resolved": "../src", "link": true}}}'
+assert_contains "$OUT" "TIER=single" "a lockfile in a subfolder: registry, sponsor link and workspace folder are no alarm"
 ( cd "$D" && git reset -q --hard HEAD~1 && echo 'class A { void G() { Process.Start("sh"); } }' > src/A.g.cs && git add -A && git commit -qm "feat: g" ); OUT=$(rv packet r1)
 assert_contains "$OUT" "sensitive code: Process.Start" "a .g.cs without a generator's header is read like any code"
 ( cd "$D" && git reset -q --hard HEAD~1 && printf '{"a": {\n"resolved": "https://registry.npmjs.org/a/-/a.tgz"},\n"b": {"resolved": "src", "link": true}}\n' > package-lock.json && git commit -qam "chore: lock" )

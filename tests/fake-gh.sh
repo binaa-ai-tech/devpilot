@@ -7,7 +7,7 @@ set -u
 D="${FAKE_GH_DIR:?FAKE_GH_DIR not set}"; mkdir -p "$D"; touch "$D/prs"
 case "${1:-} ${2:-}" in
   "auth status") exit 0 ;;
-  "pr view") case "$*" in *headRefOid*) H=$(awk -v n="${3:-}" '$1 == n { print $3 }' "$D/prs"); git ls-remote origin "refs/heads/$H" | cut -f1 ;; *) exit 1 ;; esac ;;
+  "pr view") case "$*" in *autoMergeRequest*) [ -n "${FAKE_GH_STUCK:-}" ] && echo false || echo true ;; *headRefOid*) H=$(awk -v n="${3:-}" '$1 == n { print $3 }' "$D/prs"); git ls-remote origin "refs/heads/$H" | cut -f1 ;; *) exit 1 ;; esac ;;
   "pr create")
     shift 2; BASE=""; HEAD=""
     while [ $# -gt 0 ]; do case "$1" in --base) BASE="$2"; shift 2 ;; --head) HEAD="$2"; shift 2 ;; *) shift ;; esac; done

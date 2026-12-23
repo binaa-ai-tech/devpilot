@@ -32,6 +32,7 @@ below. Waiting on human action when every gate is green is a defect, not caution
    branch first if base moved.
 
 ## Bounded auto-fix loop
+Auto-merge already on? Switch it off before you push (`/dp-pr` Step 0), or the fix merges unreviewed.
 On a red gate: diagnose from the full log, apply `self-heal` (3 attempts per
 failure), commit `fix(ci): <what>`, push, re-run the ladder from gate 1.
 **Maximum 3 push-fix cycles per PR** — then stop and escalate with the
