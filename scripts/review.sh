@@ -82,14 +82,20 @@ is_noise() {
     && git show "HEAD:$1" 2>/dev/null | awk 'NR <= 10 && tolower($0) ~ /generated|do not edit/ { f = 1 } END { exit !f }'   # reads to the end: head would break the pipe on a big file
 }
 
-# npm_sources <commit> <lockfile> → every place npm installs from, one per line. Parsed as JSON: how a value is
-# spelled, escaped or spread over lines cannot hide it. "link:" marks a folder of the repository itself.
+# npm_sources <commit> <lockfile> → every place npm may install from, one per line. Parsed as JSON: how a value is
+# spelled, escaped or spread over lines cannot hide it. Every value with a / or : counts, except where nothing is
+# installed from it (license, funding, bin …). "link:" marks a folder of the repository itself.
 npm_sources() {
-  git show "$1:$2" 2>/dev/null | jq -r '[ .. | objects
-    | (if .link == true then (.resolved | strings | "link:" + .) else (.resolved, .tarball) end),
-      ((.version, ((.dependencies, .devDependencies, .optionalDependencies) | objects | .[]))
-        | strings | select(test("[/:]") and (test("^(npm|workspace):") | not)))
-    ] | map(strings | gsub("[[:space:]]"; "_")) | unique | .[]' 2>/dev/null
+  git show "$1:$2" 2>/dev/null | jq -r '. as $lock | [ paths(strings) as $p | ($lock | getpath($p)) as $v
+    | ($p | map(strings)) as $k | ($k[-1] // "") as $key | ($k[-2] // "") as $in
+    | if $key == "resolved" then (if ($lock | getpath($p[:-1]) | .link) == true then "link:" + $v else $v end)
+      elif ($v | test("[/:]") | not) or ($v | test("^(npm|workspace):")) then empty
+      elif ($key | test("^(version|from|tarball)$")) or ($in | test("^((dev|peer|optional)?[dD]ependencies|requires)$"))
+        then (if ($v | startswith("file:")) then empty else $v end)   # the folder has an entry of its own, checked there
+      elif ($key | test("^(name|integrity|license|homepage|url|funding|deprecated|bundled?Dependencies)$"))
+        or ($in | test("^(bin|engines|funding|licenses?)$")) then empty
+      else $v end
+    ] | map(gsub("[\n\r]"; "_")) | unique | .[]' 2>/dev/null
 }
 
 # foreign_links <lockfile> <base ref> → what the change installs from anywhere but the usual registries
@@ -108,9 +114,10 @@ foreign_links() {
         printf '%s ' "$v"
       done <<< "$now" ;;
     *)
+      # No lockfile needs an escape other than \" — one that has it is spelling something out of sight.
       gd --text "$2"...HEAD -- ":(top,literal)$1" | grep -a '^+' \
-        | grep -aoE '[A-Za-z][A-Za-z+]*:(\\\\|/)+[^/" ]+|(github|gitlab|bitbucket|gist):[A-Za-z0-9][^" ]*|git@[^:/" ]+:|\\[ux][0-9A-Fa-f]{2,4}|^\+ +resolved +"[^":]*"' \
-        | sort -u | grep -avE "^$usual\$" | tr '\n' ' ' ;;
+        | grep -aoE '[A-Za-z][A-Za-z+]*:(\\\\|/)+[^/" ]+|(github|gitlab|bitbucket|gist):[A-Za-z0-9][^" ]*|git@[^:/" ]+:|\\([^"]|$)|^\+ +"?resolved"?:? +"[^"]*"' \
+        | sort -u | grep -avE "^$usual\$|^\+ +\"?resolved\"?:? +\"$usual/" | tr '\n' ' ' ;;
   esac
 }
 

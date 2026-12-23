@@ -26,7 +26,7 @@ if [ -z "$BASE" ] || [ -z "$TITLE" ]; then
   exit 1
 fi
 shift 3 || shift $#
-MERGE=1; HELD=0; ITEMS=""; METHOD="squash"; KEEP=0
+MERGE=1; ITEMS=""; METHOD="squash"; KEEP=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-merge) MERGE=0; shift ;;
@@ -54,7 +54,7 @@ esac
 # shellcheck source=devpilot-lib.sh
 . "$DIR/devpilot-lib.sh"
 [ "$(dp_cfg merge_policy)" = "pr-only" ] && MERGE=0
-if [ "$MERGE" = 1 ] && [ -n "$EDITS" ]; then MERGE=0; HELD=1; printf '%s\nℹ️  opened for human review — not merged\n' "$EDITS" >&2; fi
+if [ "$MERGE" = 1 ] && [ -n "$EDITS" ]; then MERGE=0; printf '%s\nℹ️  opened for human review — not merged\n' "$EDITS" >&2; fi
 
 git push -u origin "$BRANCH" >/dev/null 2>&1 || echo "⚠️  push of $BRANCH failed — PR may not open" >&2
 
@@ -69,8 +69,7 @@ case "$(bash "$DIR/git-host.sh")" in
   azure)
     PR_URL=$(bash "$DIR/azdo.sh" pr-create "$BASE" "$TITLE" "$BODY_SRC" --items "$ITEMS") || exit 1
     echo "$PR_URL"
-    [ "$HELD" = 0 ] || bash "$DIR/azdo.sh" pr-disarm "${PR_URL##*/}"   # armed by an earlier run
-    [ "$MERGE" = 1 ] || exit 3
+    [ "$MERGE" = 1 ] || { bash "$DIR/azdo.sh" pr-disarm "${PR_URL##*/}"; exit 3; }   # an earlier run may have armed it
     AZ_OPTS=(--head "$(git rev-parse HEAD)"); [ "$METHOD" = "merge" ] && AZ_OPTS+=(--merge-commit); [ "$KEEP" = 1 ] && AZ_OPTS+=(--keep-branch)
     bash "$DIR/azdo.sh" pr-complete "${PR_URL##*/}" "${AZ_OPTS[@]}" >&2
     exit $?   # 0 merged · 3 not merged (armed, head moved, unprotected) · 1 conflicts/error
@@ -82,8 +81,7 @@ case "$(bash "$DIR/git-host.sh")" in
       [ -z "$PR_URL" ] && PR_URL=$(gh pr view --json url -q .url 2>/dev/null)
       [ -z "$PR_URL" ] && { echo "ERROR: could not create PR for $BRANCH → $BASE" >&2; exit 1; }
       echo "$PR_URL"
-      [ "$HELD" = 0 ] || gh_disarm "${PR_URL##*/}"   # armed by an earlier run
-      [ "$MERGE" = 1 ] || exit 3
+      [ "$MERGE" = 1 ] || { gh_disarm "${PR_URL##*/}"; exit 3; }   # an earlier run may have armed it
       GH_OPTS=("--$METHOD" --match-head-commit "$(git rev-parse HEAD)"); [ "$KEEP" = 0 ] && GH_OPTS+=(--delete-branch)
       gh pr merge "${PR_URL##*/}" "${GH_OPTS[@]}" >/dev/null 2>&1 && exit 0
       TIP=$(gh pr view "${PR_URL##*/}" --json headRefOid -q .headRefOid 2>/dev/null)
@@ -99,6 +97,7 @@ case "$(bash "$DIR/git-host.sh")" in
     fi
     REPO_PATH=$(dp_remote_url | sed -E 's#.*github\.com[:/]##; s/\.git$//')
     echo "https://github.com/${REPO_PATH}/compare/${BASE}...${BRANCH}?expand=1"
+    [ "$MERGE" = 1 ] || echo "⚠️  not to be merged by DevPilot: if the PR exists and has auto-merge on, switch it off." >&2
     echo "ℹ️  gh not available — create/merge the PR with the GitHub MCP tools (title: $TITLE, merge_method: $METHOD$([ "$KEEP" = 1 ] && echo ', keep the branch'))." >&2
     exit 3
     ;;
