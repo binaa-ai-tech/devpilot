@@ -19,9 +19,9 @@ section becomes the GitHub Release notes when the `vx.y.z` tag is pushed
   road until you run `bash scripts/generate-ci.sh --force`. A hotfix uses the files of the tag it starts from, so
   the new road and the new review apply once a release that contains 6.4.0 is live.
 - **New prompts.** Only `feature/`, `hotfix/`, `release/` and `claude/` branches are pushed without a question (an
-  existing `settings.json` keeps its own `git push -u origin *` until you remove it). Running an arbitrary command through `run-tests.sh cmd` and pushing to `main` / `develop`
-  or with force now ask first or are denied. If your base branch has another name, add the
-  same `ask` rules for it. A rule your team already put under `ask` or `deny` stays.
+  existing `settings.json` keeps its own `git push -u origin *` until you remove it). Running an arbitrary
+  command through `run-tests.sh cmd` and pushing to `main` / `develop` or with force now ask first or are
+  denied. If your base branch has another name, add the same `ask` rules for it. A rule your team already put under `ask` or `deny` stays.
 - The generated workflows use Node 24 actions: a self-hosted runner must be on a current version.
 
 ### Added

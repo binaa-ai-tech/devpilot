@@ -203,10 +203,9 @@ ERR=$( cd "$D" && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" 
 assert_code "$RC" "3" "a PR that edits a gate script is opened, never merged"
 assert_contains "$ERR" "scripts/audit.sh" "…and says which check it edits"
 assert_eq "$(grep -c mergeStrategy "$MOCK_LOG")" "0" "…auto-complete is not armed"
-( cd "$D" && git update-ref refs/remotes/origin/develop develop && printf '#!/bin/sh\nexit 0\n' > scripts/rules-guard.sh && git commit -qam "chore: guard" ); : > "$MOCK_LOG"
+( cd "$D" && printf '#!/bin/sh\nexit 0\n' > scripts/rules-guard.sh && git commit -qam "chore: guard" ); : > "$MOCK_LOG"
 ( cd "$D" && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" >/dev/null 2>&1 ); assert_code "$?" "3" "…also when the branch disarmed its own guard"
 ( cd "$D" && git reset -q --hard HEAD~1 && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" --merge-commit >/dev/null 2>&1 ); assert_code "$?" "3" "--merge-commit skips the check for release and hotfix branches only"
-( cd "$D" && git update-ref -d refs/remotes/origin/develop )
 ( cd "$D" && git reset -q --hard HEAD~1 )
 # Safety: no build-validation policy → never auto-complete (CI would be skipped)
 ( cd "$D" && sed -i.bak 's/^merge_policy:.*/merge_policy: auto/' project.config.md; rm -f "$MOCK_LOG.merged" ); settle

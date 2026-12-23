@@ -41,8 +41,9 @@ case "$METHOD:$BRANCH" in
   merge:release/*|merge:hotfix/*) : ;;
   *)
     if [ -f "$DIR/rules-guard.sh" ]; then EDITS=$(bash "$DIR/rules-guard.sh" touched "$BASE" 2>&1) && EDITS=""; fi
-    if [ -z "$EDITS" ] && git cat-file -e "origin/$BASE:scripts/rules-guard.sh" 2>/dev/null; then
-      EDITS=$(git show "origin/$BASE:scripts/rules-guard.sh" | bash -s -- touched "$BASE" 2>&1) && EDITS=""
+    REF="origin/$BASE"; git rev-parse -q --verify "$REF" >/dev/null || REF="$BASE"
+    if [ -z "$EDITS" ] && git cat-file -e "$REF:scripts/rules-guard.sh" 2>/dev/null; then
+      EDITS=$(git show "$REF:scripts/rules-guard.sh" | bash -s -- touched "$BASE" 2>&1) && EDITS=""
     fi ;;
 esac
 
