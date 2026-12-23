@@ -13,7 +13,8 @@
 # Exit: 0 created + merged · 3 open, not merged yet (pr-only, waiting on policies/checks,
 #       or no gh → finish with the GitHub MCP tools) · 1 error
 # A change that edits the checks that judge it (rules-guard.sh touched) is opened, never merged: a human
-# reviews it. Release and hotfix branches (--merge-commit) carry work already reviewed on its way into develop.
+# reviews it. A release branch (--merge-commit) carries work already reviewed on its way into develop.
+# What merges is the commit checked out here: when the PR's head is another one, it stays open.
 # =============================================================================
 set -uo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -38,11 +39,13 @@ done
 # Asked before anything of this branch is loaded, and of the base branch's own guard as well.
 BRANCH=$(git branch --show-current); EDITS=""
 case "$METHOD:$BRANCH" in
-  merge:release/*|merge:hotfix/*) : ;;
+  merge:release/*) : ;;
   *)
     if [ -f "$DIR/rules-guard.sh" ]; then EDITS=$(bash "$DIR/rules-guard.sh" touched "$BASE" 2>&1) && EDITS=""; fi
     REF="origin/$BASE"; git rev-parse -q --verify "$REF" >/dev/null || REF="$BASE"
-    if [ -z "$EDITS" ] && git cat-file -e "$REF:scripts/rules-guard.sh" 2>/dev/null; then
+    if ! git rev-parse -q --verify "$REF^{commit}" >/dev/null; then
+      EDITS="${EDITS:-❓ cannot compare with $BASE, it is not in this clone: git fetch origin $BASE}"
+    elif [ -z "$EDITS" ] && git cat-file -e "$REF:scripts/rules-guard.sh" 2>/dev/null; then
       EDITS=$(git show "$REF:scripts/rules-guard.sh" | bash -s -- touched "$BASE" 2>&1) && EDITS=""
     fi ;;
 esac
@@ -59,8 +62,8 @@ case "$(bash "$DIR/git-host.sh")" in
     PR_URL=$(bash "$DIR/azdo.sh" pr-create "$BASE" "$TITLE" "$BODY_SRC" --items "$ITEMS") || exit 1
     echo "$PR_URL"
     [ "$MERGE" = 1 ] || exit 3
-    AZ_OPTS=(); [ "$METHOD" = "merge" ] && AZ_OPTS+=(--merge-commit); [ "$KEEP" = 1 ] && AZ_OPTS+=(--keep-branch)
-    bash "$DIR/azdo.sh" pr-complete "${PR_URL##*/}" ${AZ_OPTS[@]+"${AZ_OPTS[@]}"} >&2
+    AZ_OPTS=(--head "$(git rev-parse HEAD)"); [ "$METHOD" = "merge" ] && AZ_OPTS+=(--merge-commit); [ "$KEEP" = 1 ] && AZ_OPTS+=(--keep-branch)
+    bash "$DIR/azdo.sh" pr-complete "${PR_URL##*/}" "${AZ_OPTS[@]}" >&2
     exit $?   # 0 merged · 3 auto-complete armed · 1 conflicts/error
     ;;
   github)
@@ -71,7 +74,7 @@ case "$(bash "$DIR/git-host.sh")" in
       [ -z "$PR_URL" ] && { echo "ERROR: could not create PR for $BRANCH → $BASE" >&2; exit 1; }
       echo "$PR_URL"
       [ "$MERGE" = 1 ] || exit 3
-      GH_OPTS=("--$METHOD"); [ "$KEEP" = 0 ] && GH_OPTS+=(--delete-branch)
+      GH_OPTS=("--$METHOD" --match-head-commit "$(git rev-parse HEAD)"); [ "$KEEP" = 0 ] && GH_OPTS+=(--delete-branch)
       gh pr merge "${PR_URL##*/}" "${GH_OPTS[@]}" >/dev/null 2>&1 && exit 0
       # Required checks still running → arm auto-merge instead of failing.
       gh pr merge "${PR_URL##*/}" "${GH_OPTS[@]}" --auto >/dev/null 2>&1 \

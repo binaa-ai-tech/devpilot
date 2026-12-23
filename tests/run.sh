@@ -205,7 +205,11 @@ assert_contains "$ERR" "scripts/audit.sh" "…and says which check it edits"
 assert_eq "$(grep -c mergeStrategy "$MOCK_LOG")" "0" "…auto-complete is not armed"
 ( cd "$D" && printf '#!/bin/sh\nexit 0\n' > scripts/rules-guard.sh && git commit -qam "chore: guard" ); : > "$MOCK_LOG"
 ( cd "$D" && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" >/dev/null 2>&1 ); assert_code "$?" "3" "…also when the branch disarmed its own guard"
-( cd "$D" && git reset -q --hard HEAD~1 && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" --merge-commit >/dev/null 2>&1 ); assert_code "$?" "3" "--merge-commit skips the check for release and hotfix branches only"
+( cd "$D" && git reset -q --hard HEAD~1 && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" --merge-commit >/dev/null 2>&1 ); assert_code "$?" "3" "--merge-commit skips the check for release branches only"
+( cd "$D" && git checkout -q -b hotfix/x && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" --merge-commit >/dev/null 2>&1 ); assert_code "$?" "3" "…a hotfix that edits a gate script waits for a person too"
+( cd "$D" && git checkout -q feature/ado-345-csv && git branch -qD hotfix/x && printf '#!/bin/sh\nexit 0\n' > scripts/rules-guard.sh && git commit -qam "chore: guard" && git branch -m develop away ); : > "$MOCK_LOG"
+ERR=$( cd "$D" && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" 2>&1 >/dev/null ); assert_code "$?" "3" "no base branch in this clone → nothing is merged"
+assert_contains "$ERR" "cannot compare with develop" "…and says why"; ( cd "$D" && git branch -m away develop && git reset -q --hard HEAD~1 )
 ( cd "$D" && git reset -q --hard HEAD~1 )
 # Safety: no build-validation policy → never auto-complete (CI would be skipped)
 ( cd "$D" && sed -i.bak 's/^merge_policy:.*/merge_policy: auto/' project.config.md; rm -f "$MOCK_LOG.merged" ); settle
@@ -214,6 +218,9 @@ assert_code "$RC" "3" "azure: unprotected target branch → PR not auto-complete
 assert_eq "$OUT" "unprotected" "azure: reports the missing build policy"
 OUT=$( cd "$D" && MOCK_NO_POLICY=1 AZDO_ALLOW_UNPROTECTED=1 PATH="$MOCKBIN:$PATH" bash scripts/azdo.sh pr-complete 77 2>/dev/null ); RC=$?
 assert_code "$RC" "0" "azure: AZDO_ALLOW_UNPROTECTED=1 is the explicit opt-out"
+rm -f "$MOCK_LOG.merged"; : > "$MOCK_LOG"
+OUT=$( cd "$D" && MOCK_HEAD=0123abc PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" 2>&1 ); assert_code "$?" "3" "azure: a commit pushed after the review is not merged"
+assert_contains "$OUT" "the PR is at 0123abc" "…and says so"; assert_eq "$(grep -c mergeStrategy "$MOCK_LOG")" "0" "…auto-complete is not armed either"
 # Branch policies + environments
 : > "$MOCK_LOG"
 ( cd "$D" && PATH="$MOCKBIN:$PATH" bash scripts/azdo.sh protect develop --reviewers 1 --build 55 >/dev/null 2>&1 ); RC=$?
@@ -395,6 +402,10 @@ assert_eq "$(git -C "$W/app" rev-parse HEAD)" "$(git -C "$W/app" rev-parse 'v1.5
 assert_contains "$(git -C "$W/app" branch --show-current)" "msk-11" "…and stays on the current branch"
 # after a rollback main still holds the release that was pulled: the hotfix tag must not
 ( cd "$W/app" && echo hot2 > h2.txt && git add -A && git commit -qm "fix: rolled-back" ) >/dev/null 2>&1
+( cd "$W/app" && git push -q origin HEAD:refs/heads/feature/late && git checkout -q -b feature/late && echo l > late.txt && git add -A && git commit -qm late && git push -q origin feature/late && git reset -q --hard HEAD~1 \
+  && PATH="$FG:$PATH" bash scripts/open-pr.sh develop "t" "b" >/dev/null 2>&1 ); assert_code "$?" "3" "github: a commit pushed after the review is not merged"
+assert_eq "$(git -C "$W/origin.git" ls-tree --name-only develop | grep -c late)" "0" "…develop does not have it"
+( cd "$W/app" && git checkout -q hotfix/msk-11-rolled-back && git branch -qD feature/late )
 ( cd "$W/app" && FAKE_GH_BLOCK=1 PATH="$FG:$PATH" bash scripts/git-flow.sh hotfix-finish 1.6.1 >/dev/null 2>&1 ); assert_code "$?" "3" "hotfix-finish waits for the PR into main"
 assert_eq "$(git -C "$W/origin.git" ls-tree --name-only v1.6.1 | grep -cE '^(notlive|h)\.txt$')" "0" "a hotfix tag holds the live tag plus the fix, nothing else from main"
 ( cd "$W/app" && bash scripts/git-flow.sh hotfix-start MSK-13 next >/dev/null 2>&1 ); assert_code "$?" "1" "a newest tag that is not in main → hotfix-start asks which one is live"
@@ -850,7 +861,9 @@ assert_eq "$(awk '$1 == "list" {print $2}' "$F/dotnet.args" | tr '\n' ' ')" "./A
 printf '#!/bin/sh\necho "0 vulnerabilities found"\n' > "$F/yarn"; chmod +x "$F/yarn"; mkdir -p "$A/pk/one" "$A/tools/web"; touch "$A/yarn.lock"
 printf '{\n  "workspaces": [\n    "pk/*"\n  ]\n}\n' > "$A/package.json"; echo '{"dependencies":{"l":"1"}}' | tee "$A/pk/one/package.json" > "$A/tools/web/package.json"
 OUT=$(audit); assert_contains "$OUT" "tools/web/package.json: NOT VERIFIED" "audit: a folder outside the yarn workspaces is not covered"
-assert_eq "$(grep -c 'pk/one' <<< "$OUT")" "0" "…a workspace is"; rm -rf "$A/pk" "$A/tools" "$A/yarn.lock" "$A/package.json"
+assert_eq "$(grep -c 'pk/one' <<< "$OUT")" "0" "…a workspace is"
+printf '{\n  "workspaces": {"nohoist": ["**/x"], "packages": ["pk/*"]},\n  "scripts": {"workspaces": "echo"}\n}\n' > "$A/package.json"; OUT=$(audit)
+assert_eq "$(grep -c 'pk/one' <<< "$OUT")" "0" "…also when nohoist comes before packages"; rm -rf "$A/pk" "$A/tools" "$A/yarn.lock" "$A/package.json"
 printf '[project]\nname = "x"\ndependencies = ["y"]\n' > "$A/pyproject.toml"; : > "$F/pip.args"
 echo 'fastapi==0.1' > "$A/requirements.txt"; audit >/dev/null
 assert_eq "$(wc -l < "$F/pip.args" | tr -d ' ')" "2" "a pyproject with its own dependencies is scanned beside a requirements.txt"
@@ -1990,11 +2003,20 @@ assert_contains "$(cat "$PK/PACKET.md")" "https://evil.example" "a lockfile that
 ( cd "$D" && git reset -q --hard HEAD~1 && printf '{"a": {"resolved": "git+ssh://git@evil.example/a.git"},\n"funding": {\n"url": "https://github.com/sponsors/x"}}\n' > package-lock.json && git commit -qam "chore: lock" ); rv packet r1 >/dev/null
 assert_contains "$(cat "$PK/PACKET.md")" "git+ssh://git@evil.example" "…over any protocol"
 assert_eq "$(grep -c 'github.com' "$PK/PACKET.md")" "0" "…but a sponsor link is no alarm"
+for L in '"funding": {}, "resolved": "https://evil.example/x.tgz"' '"funding": "x", "resolved": "https:\/\/evil.example/x.tgz"' '"url": "https://a.example", "resolved": "HTTPS://evil.example/x.tgz"' '"resolved": "git@evil.example:a.git"' '"resolved": "https:\u002f\u002fevil.example/x.tgz"'; do
+  ( cd "$D" && git reset -q --hard HEAD~1 && printf '{"a": {\n%s\n}}\n' "$L" > package-lock.json && git commit -qam "chore: lock" ); OUT=$(rv packet r1)
+  assert_contains "$OUT" "package-lock.json adds links to" "a foreign download is seen however the line is written: $L"
+done
 ( cd "$D" && git reset -q --hard HEAD~1 && echo 'class A { void G() { Process.Start("sh"); } }' > src/A.g.cs && git add -A && git commit -qm "feat: g" ); OUT=$(rv packet r1)
 assert_contains "$OUT" "sensitive code: Process.Start" "a .g.cs without a generator's header is read like any code"
+for F in Big.g.cs 1_Init.Designer.cs; do
+  ( cd "$D" && git reset -q --hard HEAD~1 && { echo '// <auto-generated />'; awk 'BEGIN { for (i = 0; i < 9000; i++) print "// line number " i " of the generated file" }'; } > "src/$F" && git add -A && git commit -qm "feat: gen" ); rv packet r1 >/dev/null
+  assert_eq "$(grep -c 'of the generated file' "$PK/diff.patch")" "0" "a big generated file stays out of the diff: $F"
+done
 ( cd "$D" && git reset -q --hard HEAD~1 && git update-ref refs/remotes/origin/main develop && sed 's/^base_branch:.*/base_branch: x-base/' project.config.md > t && mv t project.config.md && git commit -qam "chore: base" ); rv packet r1 >/dev/null; assert_code "$?" "2" "a change cannot choose the base it is compared with"
 ( cd "$D" && git reset -q --hard HEAD~1 && git update-ref -d refs/remotes/origin/main )
 # gate: an approval of exactly this code
+W0=$(mktemp -u)   # copies of the report stay outside the repository: an extra file there fails the gate by itself
 SHA=$(git -C "$D" rev-parse HEAD)
 report() { printf '**Rating:** %s\n**Reviewed commit:** %s\n\n%b' "$1" "$2" "${3:-None.\\n}" > "$D/docs/reviews/r1.md"; rv seal docs/reviews/r1.md >/dev/null 2>&1; }
 rv gate docs/reviews/none.md >/dev/null; assert_code "$?" "1" "gate: no report → red"
@@ -2007,13 +2029,17 @@ report "APPROVED" "$SHA" '| 🔴 Important | `a:1` | bug | why | fixed in '"$(cu
 rm -rf "$D/.git/devpilot"; OUT=$(rv gate docs/reviews/r1.md); assert_code "$?" "1" "gate: an approval nobody sealed here is not an approval"
 assert_contains "$OUT" "came with the branch" "…and says why"
 rv seal docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "seal: needs a packet built here for that commit"
+( cd "$D" && echo x > 'src/q"q.ts' && git add -A && git commit -qm "feat: q" ); rv packet r1 >/dev/null 2>&1; assert_code "$?" "2" "packet refuses a name it cannot show"
+cp "$D/docs/reviews/r1.md" "$W0.md"; report "APPROVED" "$(git -C "$D" rev-parse HEAD)"; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "…and a refused packet cannot be sealed into an approval"
+( cd "$D" && git reset -q --hard HEAD~1 ); mkdir -p "$D/docs/reviews"; mv "$W0.md" "$D/docs/reviews/r1.md"
 rv packet r1 >/dev/null; rv seal docs/reviews/r1.md >/dev/null; assert_code "$?" "0" "seal records the finished report"
 OUT=$(rv gate docs/reviews/r1.md); assert_code "$?" "0" "gate: approved, 🔴 fixed → green"
-for ST in "fixed in next sprint" "fixed in abc1234"; do cp "$D/docs/reviews/r1.md" "$D/r.bak"; sed "s/fixed in [0-9a-f]*/$ST/" "$D/r.bak" > "$D/docs/reviews/r1.md"; rv seal docs/reviews/r1.md >/dev/null; mv "$D/r.bak" "$D/r.keep"; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: '$ST' does not close a 🔴"; mv "$D/r.keep" "$D/docs/reviews/r1.md"; done
+for ST in "fixed in next sprint" "fixed in abc1234"; do cp "$D/docs/reviews/r1.md" "$W0.md"; sed "s/fixed in [0-9a-f]*/$ST/" "$W0.md" > "$D/docs/reviews/r1.md"; rv seal docs/reviews/r1.md >/dev/null; OUT=$(rv gate docs/reviews/r1.md 2>&1); assert_contains "$OUT" "open 🔴" "gate: '$ST' does not close a 🔴"; mv "$W0.md" "$D/docs/reviews/r1.md"; done
 report "CHANGES REQUESTED" "$SHA"; ( cd "$D" && sed 's/CHANGES REQUESTED/APPROVED/' docs/reviews/r1.md > t && mv t docs/reviews/r1.md ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: a rejection edited into an approval is refused"
 report "NOT APPROVED" "$SHA"; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: NOT APPROVED is not APPROVED"
 report "APPROVED" "$SHA" '| **🔴 Important** | `a:1` | bug | why | open |\n'; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: a bold 🔴 row is still a finding"
 report "APPROVED" "$SHA"; ( cd "$D" && mkdir -p docs/tasks/K-1 && echo 'class B {}' > docs/tasks/K-1/B.cs && git add docs/tasks && git commit -qm "docs: task" ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: code in docs/tasks/ is code"
+( cd "$D" && git reset -q --hard HEAD~1 && mkdir -p docs/tasks/K-1-evidence && echo x > docs/tasks/K-1-evidence/a.webp && git add docs/tasks && git commit -qm "docs: evidence" ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "0" "gate: a .webp screenshot is evidence, not code"
 ( cd "$D" && git reset -q --hard HEAD~1 )
 report "✅ APPROVED" "$SHA" '| 🟡 Nit | `a:1` | was 🔴, downgraded | why | optional |\n'; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "0" "gate: only the Severity column makes a row a 🔴"
 ( cd "$D" && git mv src/list.ts docs/list.md && git commit -qm "docs: move" ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: source moved into docs/ after the review → red"

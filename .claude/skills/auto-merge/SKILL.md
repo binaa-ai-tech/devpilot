@@ -56,9 +56,9 @@ forever; never burn a fourth cycle "just in case".
   moved to a new version, redo the bump from it before merging. Title: `[vX.Y.Z] <summary> (<refs>)`.
 - Squash-merge; body links the items + QA report and ends with the
   `<!-- devpilot: keys=… sprint=… version=… -->` line `/dp-pr` reads.
-- Transport by host: GitHub → `gh pr merge --squash --delete-branch` (or `--auto` while checks run;
-  GitHub MCP `merge_pull_request` where `gh` is missing). Azure Repos → `azdo.sh pr-complete`
-  (auto-complete: squash + delete source branch the moment branch policies pass).
+- Transport by host: GitHub → `gh pr merge --squash --delete-branch --match-head-commit <reviewed head SHA>` (or
+  `--auto` while checks run; GitHub MCP `merge_pull_request` where `gh` is missing: first check that the PR's head is
+  still the reviewed SHA). Azure Repos → `azdo.sh pr-complete <id> --head <reviewed head SHA>` (auto-complete: squash + delete source branch the moment branch policies pass).
 - Re-run the ladder after any rebase — green-before-rebase proves nothing.
 - After a **confirmed** merge only: `close-delivery.sh` — items Done with the merged comment,
   Epic Done when all children are, sprint closed when nothing is open, back on the base branch.

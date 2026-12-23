@@ -64,7 +64,7 @@ gd() { git -c core.quotePath=false diff --no-renames --no-ext-diff --no-textconv
 # is_document <path> → 0 for what DevPilot writes next to the code: reports, plans, evidence
 is_document() {
   case "$1" in docs/*.md|CHANGELOG.md) return 0 ;; docs/tasks/*) : ;; *) return 1 ;; esac
-  case "$1" in *.json|*.txt|*.log|*.png|*.jpg|*.jpeg|*.webm) return 0 ;; esac   # by type: a .cs in there compiles
+  case "$1" in *.json|*.txt|*.log|*.png|*.jpg|*.jpeg|*.webp|*.webm) return 0 ;; esac   # by type: a .cs in there compiles
   return 1
 }
 
@@ -78,7 +78,8 @@ dirty_sources() {
 # is_noise <path> → 0 when the diff is not worth reading. Generated code needs the generator's own header.
 is_noise() {
   grep -qE "$NOISE" <<< "$1" && return 0
-  grep -qE '(^|/)generated/|\.(g|designer)\.cs$|ModelSnapshot\.cs$' <<< "$1" && git show "HEAD:$1" 2>/dev/null | head -10 | grep -iE 'generated|do not edit' >/dev/null
+  grep -qE '(^|/)generated/|\.(g|[Dd]esigner)\.cs$|ModelSnapshot\.cs$' <<< "$1" \
+    && git show "HEAD:$1" 2>/dev/null | awk 'NR <= 10 && tolower($0) ~ /generated|do not edit/ { f = 1 } END { exit !f }'   # reads to the end: head would break the pipe on a big file
 }
 
 cmd_packet() {
@@ -107,16 +108,17 @@ cmd_packet() {
   dir=".devpilot/logs/review/$slug"
   rm -rf "$dir"; mkdir -p "$dir/rules" "$dir/spec"
 
-  mkdir -p "$RECORDS" && : > "$RECORDS/$(git rev-parse HEAD).packet"
-
   : > "$dir/diff.patch"; : > "$dir/files.txt"
   while IFS= read -r f; do
     case "$f" in '"'*) echo "❌ file name with a quote, backslash or control character: $f — rename it, a reviewer could miss it" >&2; exit 2 ;; esac
     if is_noise "$f"; then skipped="${skipped}  - $f
 "
       # A lockfile decides where code is downloaded from: show the hosts it adds.
-      # Sponsor and home pages are links too, but nothing is installed from them.
-      r=$(gd --text "$ref"...HEAD -- ":(top,literal)$f" | grep '^+' | grep -vE '^\+[[:space:]]*"(url|homepage|funding)"' | grep -oE '[a-z][a-z+]*://[^/" ]+|(github|gitlab|bitbucket|gist):[A-Za-z0-9][^" ]*' | sort -u | grep -vE '^https://(registry\.npmjs\.org|registry\.yarnpkg\.com|files\.pythonhosted\.org|pypi\.org|api\.nuget\.org)$' | tr '\n' ' ')
+      # A sponsor or home page link installs nothing: drop that one value, never the line it stands on.
+      # JSON may write a slash as \/ and any character as \uXXXX: undo the first, report the second.
+      r=$(gd --text "$ref"...HEAD -- ":(top,literal)$f" | grep '^+' | sed -E 's#\\/#/#g; s/"(url|homepage|funding)"[[:space:]]*:[[:space:]]*"[^"]*"//g' \
+        | grep -oE '[A-Za-z][A-Za-z+]*://[^/" ]+|(github|gitlab|bitbucket|gist):[A-Za-z0-9][^" ]*|git@[^:/" ]+:|\\u[0-9A-Fa-f]{4}' | sort -u \
+        | grep -vE '^https://(registry\.npmjs\.org|registry\.yarnpkg\.com|files\.pythonhosted\.org|pypi\.org|api\.nuget\.org)$' | tr '\n' ' ')
       [ -n "$r" ] && case "$f" in *lock*|*shrinkwrap*) hosts="${hosts}  - $f: $r
 "; why="${why:-$f adds links to: $r}" ;; esac
       continue
@@ -191,6 +193,7 @@ EOF
     [ -n "$hosts" ] && { echo "- **A lockfile adds links outside the usual registries** — check where the packages come from:"; printf '%s' "$hosts"; }
     [ -n "$skipped" ] && { echo "- Not in the diff (lockfiles, generated or binary files):"; printf '%s' "$skipped"; }
   } > "$dir/PACKET.md"
+  mkdir -p "$RECORDS" && : > "$RECORDS/$(git rev-parse HEAD).packet"   # last: a packet that failed is no packet
 
   echo "PACKET=$dir"
   echo "TIER=$tier"

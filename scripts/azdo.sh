@@ -11,7 +11,7 @@
 # Repos + Pipelines (called by open-pr.sh and /dp-pr when the git host is Azure):
 #   pr-create <base> <title> <body-file|text> [--items "ADO-1 ADO-2"]   → PR URL
 #   pr-show <id>        STATUS= MERGE_STATUS= POLICIES_* URL= (key=value lines)
-#   pr-complete <id> [--merge-commit] [--keep-branch]
+#   pr-complete <id> [--head <reviewed-sha>] [--merge-commit] [--keep-branch]
 #                       auto-complete (squash + delete branch by default); exit 0 merged, 3 waiting
 #   pr-threads <id>     active review threads (TSV: thread-id  file:line  author  text)
 #   pr-reply <id> <thread-id> <text> [--resolve]
@@ -320,10 +320,17 @@ case "$cmd" in
     ;;
 
   pr-complete)
-    ID=$(_id "${1:?pr-id}"); STRATEGY="squash"; DELETE=true
-    for O in "${@:2}"; do case "$O" in --merge-commit) STRATEGY="noFastForward" ;; --keep-branch) DELETE=false ;; esac; done
+    ID=$(_id "${1:?pr-id}"); STRATEGY="squash"; DELETE=true; WANT=""; shift
+    while [ $# -gt 0 ]; do case "$1" in
+      --head) WANT="${2:?--head needs a commit}"; shift ;; --merge-commit) STRATEGY="noFastForward" ;; --keep-branch) DELETE=false ;;
+    esac; shift; done
     R=$(_az GET "$REPO_API/pullrequests/$ID?$V") || exit 1
     [ "$(echo "$R" | jq -r '.status')" = "completed" ] && { echo "merged"; exit 0; }
+    TIP=$(echo "$R" | jq -r '.lastMergeSourceCommit.commitId // "unknown"')
+    if [ -n "$WANT" ] && [ "$TIP" != "$WANT" ]; then
+      echo "not merged: the PR is at $TIP, the reviewed commit is $WANT. Review the new commits, or run again if you have just pushed." >&2
+      echo "head-moved"; exit 3
+    fi
     # Without a build-validation policy, auto-complete would merge instantly with no
     # server-side CI. Refuse unless explicitly allowed.
     PID=$(echo "$R" | jq -r '.repository.project.id')

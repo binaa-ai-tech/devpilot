@@ -27,7 +27,7 @@ The contract is `.claude/skills/auto-merge/SKILL.md` — read it first.
 > | Review threads | `gh pr view --comments` | `pull_request_read` (review threads) | `azdo.sh pr-threads <id>` |
 > | Reply / resolve | `gh api …/comments` | `add_reply_to_pull_request_comment`, `resolve_review_thread` | `azdo.sh pr-reply <id> <thread> "<text>" --resolve` |
 > | Failed CI logs | `gh run view <id> --log-failed` | `mcp__github__get_job_logs` | `azdo.sh ci <id> --log` |
-> | Merge | `gh pr merge <n> --squash --delete-branch --match-head-commit <reviewed head SHA>` | `mcp__github__merge_pull_request` (squash) | `azdo.sh pr-complete <id>` |
+> | Merge | `gh pr merge <n> --squash --delete-branch --match-head-commit <reviewed head SHA>` | `mcp__github__merge_pull_request` (squash), only while the head is still the reviewed SHA | `azdo.sh pr-complete <id> --head <reviewed head SHA>` |
 >
 > Load MCP schemas with ToolSearch first. Never report a merge unless the call confirmed it
 > (`gh` exit 0, MCP `merged: true`, `azdo.sh pr-complete` → `merged`).

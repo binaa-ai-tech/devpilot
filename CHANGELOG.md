@@ -14,14 +14,16 @@ section becomes the GitHub Release notes when the `vx.y.z` tag is pushed
   imports it. Files that passed by a similar name will now show up: add the test, or an entry with a reason in
   `scripts/test-guard.exempt` (a person then merges that PR).
 - **More lands on a person's desk.** A PR that edits a rule, a gate, a workflow, `.npmrc`, `.gitattributes` or
-  `test-guard.exempt` is opened but not merged automatically.
+  `test-guard.exempt` is opened but not merged automatically. That includes a hotfix. A PR whose head is no longer
+  the reviewed commit is not merged either.
 - **Hotfixes now go through UAT** (one quick check of the fix). Existing pipelines keep the old SIT → PRD
   road until you run `bash scripts/generate-ci.sh --force`. A hotfix uses the files of the tag it starts from, so
   the new road and the new review apply once a release that contains 6.4.0 is live.
 - **New prompts.** Only `feature/`, `hotfix/`, `release/` and `claude/` branches are pushed without a question (an
   existing `settings.json` keeps its own `git push -u origin *` until you remove it). Running an arbitrary
   command through `run-tests.sh cmd` and pushing to `main` / `develop` or with force now ask first or are
-  denied. If your base branch has another name, add the same `ask` rules for it. A rule your team already put under `ask` or `deny` stays.
+  denied. If your base branch has another name, add the same `ask` rules for it. A rule your team already
+  put under `ask` or `deny` stays.
 - The generated workflows use Node 24 actions: a self-hosted runner must be on a current version.
 
 ### Added
