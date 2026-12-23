@@ -614,6 +614,10 @@ assert_eq "$(guard)" "1" "a string that equals the file name is not an import"
 ( cd "$D" && echo 'export const a = 1;' > src/users/utils.ts && printf 'import { a } from "./utils";\nit("a", () => {});\n' > src/users/utils.spec.ts && git add -A && git commit -qm u && git branch -f develop && echo 'export const b = 1;' > src/orders/utils.ts )
 assert_eq "$(guard)" "1" "users/utils.spec.ts does not cover orders/utils.ts"
 ( cd "$D" && printf 'import { b } from "@app/orders/utils";\nit("b", () => {});\n' > src/b.spec.ts ); assert_eq "$(guard)" "0" "an alias import with the folder covers it"
+( cd "$D" && printf 'import { b } from "@users/utils";\nit("b", () => {});\n' > src/b.spec.ts ); assert_eq "$(guard)" "1" "an alias import that could mean the other utils.ts does not"
+( cd "$D" && rm src/orders/utils.ts && mkdir -p libs/shop/src/lib && echo 'export const r = 1;' > libs/shop/src/lib/router.ts && printf '{"dependencies": {"@angular/router": "^22.0.0"}}\n' > package.json && printf 'import { R } from "@angular/router";\nit("b", () => {});\n' > src/b.spec.ts ); assert_eq "$(guard)" "1" "importing @angular/router does not cover our router.ts"
+( cd "$D" && printf 'import { r } from "@acme/shop/router";\nit("b", () => {});\n' > src/b.spec.ts ); assert_eq "$(guard)" "0" "an alias import of a file name that exists once covers it"
+( cd "$D" && rm -rf libs )
 ( cd "$D" && echo 'def f(): pass' > app/users/service.py && printf 'from app.users.service import f\ndef test_f():\n    f()\n' > tests/test_users.py && git add -A && git commit -qm u && git branch -f develop && echo 'def g(): pass' > app/orders/service.py )
 assert_eq "$(guard)" "1" "a test of app.users.service does not cover app/orders/service.py"
 ( cd "$D" && printf 'from app.orders import (\n    service,\n)\ndef test_g():\n    service.g()\n' > tests/test_o.py ); assert_eq "$(guard)" "0" "a multi-line Python import counts"
@@ -813,7 +817,13 @@ assert_contains "$OUT" "web/tools/x/package.json" "…and is named"
 printf '{"packages": {\n    "tools/x": {\n    }\n}}\n' > "$A/web/package-lock.json"
 audit >/dev/null; assert_code "$?" "0" "audit: a workspace listed in the lockfile is covered"
 mkdir -p "$A/a/b/c/d/e" && echo '{"dependencies":{"y":"1"}}' > "$A/a/b/c/d/e/package.json"
+printf 'a/b/\n' > "$A/.gitignore"; audit >/dev/null; assert_code "$?" "0" "audit: a gitignored folder (a virtualenv) is not the project"; rm "$A/.gitignore"
 audit >/dev/null; assert_code "$?" "2" "audit: a manifest deep in the tree is found"; rm -rf "$A/a"
+mkdir -p "$A/web/projects/ui" && echo '{}' > "$A/web/projects/ui/ng-package.json" && printf '{\n  "name": "ui",\n  "peerDependencies": {"@angular/core": "^22"},\n  "dependencies": {\n    "tslib": "^2.3.0"\n  }\n}\n' > "$A/web/projects/ui/package.json"
+printf '{"packages": {\n    "tools/x": {\n    },\n    "node_modules/tslib": {\n    }\n}}\n' > "$A/web/package-lock.json"
+audit >/dev/null; assert_code "$?" "0" "audit: an Angular library is covered by the workspace lockfile"
+sed 's/tslib/other/' "$A/web/projects/ui/package.json" > "$A/t" && mv "$A/t" "$A/web/projects/ui/package.json"
+audit >/dev/null; assert_code "$?" "2" "…but not when it brings a dependency the lockfile does not have"
 printf '#!/bin/sh\necho "3 high severity vulnerabilities"\nexit 1\n' > "$F/npm"
 audit >/dev/null; assert_code "$?" "1" "audit: npm vulnerabilities in web/ fail STRICT"
 printf '#!/bin/sh\necho "npm error audit endpoint returned an error"\nexit 1\n' > "$F/npm"
@@ -827,12 +837,14 @@ DOTNET_OUT="$F/ok.txt" audit >/dev/null; assert_code "$?" "0" "audit: a clean .N
 printf '#!/bin/sh\necho "$@" >> "%s/dotnet.args"\ncat "$DOTNET_OUT"\n' "$F" > "$F/dotnet"
 mkdir -p "$A/worker" && echo '<Project/>' > "$A/worker/Worker.csproj" && printf 'Project("{X}") = "Api", "api\\Api.csproj", "{Y}"\n' > "$A/App.sln"
 DOTNET_OUT="$F/ok.txt" audit >/dev/null
-assert_eq "$(awk '{print $2}' "$F/dotnet.args" | tr '\n' ' ')" "./App.sln ./worker/Worker.csproj " "audit scans the solution and the project no solution lists"
+assert_eq "$(awk '$1 == "list" {print $2}' "$F/dotnet.args" | tr '\n' ' ')" "./App.sln ./worker/Worker.csproj " "audit scans the solution and the project no solution lists"
 rm -rf "$A/api" "$A/worker" "$A/App.sln"; mkdir -p "$A/requirements" && echo 'x==1' > "$A/requirements/prod.txt"
 PIP_RC=0 audit >/dev/null; assert_contains "$(cat "$F/pip.args")" "-r ./requirements/prod.txt" "audit reads requirements/*.txt"; rm -rf "$A/requirements"
 printf '[project]\nname = "x"\ndependencies = ["y"]\n' > "$A/pyproject.toml"; : > "$F/pip.args"
 echo 'fastapi==0.1' > "$A/requirements.txt"; audit >/dev/null
-assert_eq "$(wc -l < "$F/pip.args" | tr -d ' ')" "2" "a pyproject with its own dependencies is scanned beside a requirements.txt"; rm -f "$A/pyproject.toml"
+assert_eq "$(wc -l < "$F/pip.args" | tr -d ' ')" "2" "a pyproject with its own dependencies is scanned beside a requirements.txt"
+printf '[tool.poetry]\nname = "x"\n' > "$A/pyproject.toml"; : > "$F/pip.args"; audit >/dev/null
+assert_eq "$(wc -l < "$F/pip.args" | tr -d ' ')" "1" "a Poetry project is scanned through its exported requirements.txt"; rm -f "$A/pyproject.toml"
 PIP_RC=1 PIP_OUT="Found 2 known vulnerabilities in 1 package" audit >/dev/null; assert_code "$?" "1" "audit: pip-audit findings fail STRICT"
 PIP_RC=1 PIP_OUT="no matching distribution" audit >/dev/null; assert_code "$?" "2" "audit: a failed pip-audit is not clean"
 assert_contains "$(cat "$F/pip.args")" "-r ./requirements.txt" "audit scans the project's requirements, not the machine's Python"
@@ -1048,11 +1060,11 @@ echo "== Angular + .NET skill set =="
 SK="$REPO/.claude/skills"
 # Every skill a command/agent/persona/doc names by path must exist (no dangling references).
 MISSING=""
-for ref in $(grep -rhoE '\.claude/skills/[a-z0-9-]+/SKILL\.md' "$REPO/.claude" "$REPO/.devpilot" "$REPO/scripts" "$REPO/CLAUDE.md" "$REPO/README.md" "$REPO/docs" | sort -u); do
+for ref in $(grep -rhoE --exclude-dir=logs '\.claude/skills/[a-z0-9-]+/SKILL\.md' "$REPO/.claude" "$REPO/.devpilot" "$REPO/scripts" "$REPO/CLAUDE.md" "$REPO/README.md" "$REPO/docs" | sort -u); do
   [ -f "$REPO/$ref" ] || MISSING="$MISSING $ref"
 done
 assert_eq "${MISSING:-none}" "none" "no dangling skill references"
-OLDREF=$(grep -rlE '\.devpilot/skills|[a-z-]+-(dev|testing|guard|rules|ops|heal|scan|merge|contract|sqlserver|api|design|strategy|playwright|slicing|ready|done)\.md' "$REPO/.claude" "$REPO/.devpilot" "$REPO/scripts" "$REPO/CLAUDE.md" "$REPO/docs" 2>/dev/null | grep -vE '/\.devpilot/egm/|/agents/review-' | tr '\n' ' ')
+OLDREF=$(grep -rlE --exclude-dir=logs '\.devpilot/skills|[a-z-]+-(dev|testing|guard|rules|ops|heal|scan|merge|contract|sqlserver|api|design|strategy|playwright|slicing|ready|done)\.md' "$REPO/.claude" "$REPO/.devpilot" "$REPO/scripts" "$REPO/CLAUDE.md" "$REPO/docs" 2>/dev/null | grep -vE '/\.devpilot/egm/|/agents/review-' | tr '\n' ' ')
 # (review-* agents name the rule copies in their packet: rules/security-scan.md.)
 # (README.md is exempt: its upgrade notes name the old layout on purpose.)
 assert_eq "${OLDREF:-none}" "none" "no references to the old .devpilot/skills/*.md layout"
@@ -1216,7 +1228,7 @@ done
 for f in .opencode AGENTS.md scripts/resolve-engine.sh scripts/run-mode.sh scripts/run-command.sh scripts/ceo.sh; do
   assert_eq "$([ -e "$REPO/$f" ] && echo present || echo gone)" "gone" "$f removed"
 done
-LEAK=$(grep -rliE 'opencode|antigravity|github-copilot' "$REPO/.claude" "$REPO/.devpilot" "$REPO/CLAUDE.md" "$REPO/project.config.md" 2>/dev/null | grep -v '/\.devpilot/egm/' | tr '\n' ' ')
+LEAK=$(grep -rliE --exclude-dir=logs 'opencode|antigravity|github-copilot' "$REPO/.claude" "$REPO/.devpilot" "$REPO/CLAUDE.md" "$REPO/project.config.md" 2>/dev/null | grep -v '/\.devpilot/egm/' | tr '\n' ' ')
 assert_eq "${LEAK:-none}" "none" "no non-Claude engine references in commands, skills, or config"
 OLD=$(grep -rlE '/ceo\b|/dp-config\b|/dp-autofix|/dp-review-fix|/dp-rollback' "$REPO/.claude" "$REPO/.devpilot" "$REPO/scripts" "$REPO/CLAUDE.md" "$REPO/docs/setup-guide.md" 2>/dev/null | tr '\n' ' ')
 assert_eq "${OLD:-none}" "none" "no retired command names outside the README upgrade table"
@@ -1695,6 +1707,7 @@ done <<'CMDS'
 sed -i 's/a/b/' scripts/audit.sh
 sed -i.bak -e 's/a/b/' ./CLAUDE.md
 rm -rf .claude/skills
+rm -rf .claude/*
 mv scripts/audit.sh /tmp/x
 cp x.yml .github/workflows
 cp /tmp/audit.sh scripts/
@@ -1717,6 +1730,7 @@ cp CLAUDE.md /tmp/claude.md
 git checkout develop
 git commit -m "docs: say when to; rm CLAUDE.md later"
 cp /tmp/seed-data.sh scripts/
+cd dist && rm -rf *
 CMDS
 bhook "$(printf 'cat > docs/x.md <<EOF\n> CLAUDE.md says no\nEOF\necho ok')" >/dev/null; assert_code "$?" "0" "build guard does not read a here-document as commands"
 bhook "$(printf "# don't stop here\nrm scripts/audit.sh")" >/dev/null; assert_code "$?" "2" "an apostrophe in a comment does not hide the next command"
@@ -1979,7 +1993,7 @@ OUT=$(rv gate docs/reviews/r1.md); assert_code "$?" "0" "gate: approved, 🔴 fi
 for ST in "fixed in next sprint" "fixed in abc1234"; do cp "$D/docs/reviews/r1.md" "$D/r.bak"; sed "s/fixed in [0-9a-f]*/$ST/" "$D/r.bak" > "$D/docs/reviews/r1.md"; rm "$D/r.bak"; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: '$ST' does not close a 🔴"; done
 report "NOT APPROVED" "$SHA"; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: NOT APPROVED is not APPROVED"
 report "APPROVED" "$SHA" '| **🔴 Important** | `a:1` | bug | why | open |\n'; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: a bold 🔴 row is still a finding"
-report "✅ APPROVED" "$SHA"
+report "✅ APPROVED" "$SHA" '| 🟡 Nit | `a:1` | was 🔴, downgraded | why | optional |\n'; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "0" "gate: only the Severity column makes a row a 🔴"
 ( cd "$D" && git mv src/list.ts docs/list.md && git commit -qm "docs: move" ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: source moved into docs/ after the review → red"
 ( cd "$D" && git reset -q --hard HEAD~1 && echo 1.1.0 > VERSION && git add -A && git commit -qm "chore(release): bump" ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "0" "gate: a version bump and documents keep the approval"
 ( cd "$D" && echo late > src/late.ts ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: uncommitted source was never reviewed"
@@ -1995,7 +2009,7 @@ rm -rf "$D"
 for F in dp-build dp-pr dp-hotfix; do assert_contains "$(cat "$REPO/.claude/commands/$F.md")" "prompts/team/lead-review.md" "$F sends the change to independent reviewers"; done
 for F in dp-build dp-pr; do assert_contains "$(cat "$REPO/.claude/commands/$F.md")" "review.sh gate" "$F ties the approval to the reviewed commit"; done
 assert_contains "$(cat "$REPO/.claude/skills/auto-merge/SKILL.md")" "review.sh gate" "auto-merge checks the review gate"
-OLDTAG=$(grep -rlE '🟢 (\*\*)?Nit|APPROVED WITH WARNINGS|🔴 (\*\*)?(CRITICAL|BLOCKER)' "$REPO/.claude" "$REPO/.devpilot" "$REPO/README.md" "$REPO/CLAUDE.md" 2>/dev/null | grep -vE '/egm|spec-review' | tr '\n' ' ')
+OLDTAG=$(grep -rlE --exclude-dir=logs '🟢 (\*\*)?Nit|APPROVED WITH WARNINGS|🔴 (\*\*)?(CRITICAL|BLOCKER)' "$REPO/.claude" "$REPO/.devpilot" "$REPO/README.md" "$REPO/CLAUDE.md" 2>/dev/null | grep -vE '/egm|spec-review' | tr '\n' ' ')
 assert_eq "${OLDTAG:-none}" "none" "one set of code-review labels and verdicts everywhere"
 D=$(sandbox); ( cd "$D" && bash "$REPO/install.sh" --update >/dev/null 2>&1 )
 assert_eq "$([ -f "$D/REVIEW.md" ] && [ -f "$D/scripts/review.sh" ] && [ -f "$D/.claude/agents/review-verifier.md" ] && echo ok)" "ok" "--update brings REVIEW.md, review.sh and the reviewers"

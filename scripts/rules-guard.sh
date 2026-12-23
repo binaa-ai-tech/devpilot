@@ -180,9 +180,9 @@ EOF
 
 # holds_protected <dir> → 0 when a protected path lives under <dir>
 holds_protected() {
-  local d g; d=$(rel "$1"); d="${d%/}"
-  case "$d" in ''|.) return 1 ;; esac
-  while IFS= read -r g; do case "$g" in "$d"/*) return 0 ;; esac; done <<EOF
+  local d g; d=$(rel "$1"); d="${d%/\*}"; d="${d%/}"
+  case "$d" in ''|.|\*) return 1 ;; esac
+  while IFS= read -r g; do case "$g" in \*/*) : ;; "$d"/*) return 0 ;; esac; done <<EOF
 $(patterns)
 EOF
   return 1

@@ -28,13 +28,25 @@ export DOTNET_CLI_UI_LANGUAGE=en DOTNET_NOLOGO=1
 # Where pipx, pip --user and go install put the scanners.
 PATH="$PATH:$HOME/.local/bin:${GOPATH:-$HOME/go}/bin"
 
-# find_files <name…> → matching files at any depth, dependency and build folders pruned
+# find_files <name…> → matching files at any depth, without dependency, build and gitignored folders
 find_files() {
   local n
   local expr=()
   for n in "$@"; do [ ${#expr[@]} -gt 0 ] && expr+=(-o); expr+=(-name "$n"); done
   find . -type d \( -name node_modules -o -name .git -o -name .venv -o -name venv -o -name bin -o -name obj -o -name dist -o -name out \) -prune \
-    -o -type f \( "${expr[@]}" \) -print 2>/dev/null | sort
+    -o -type f \( "${expr[@]}" \) -print 2>/dev/null | sort | not_ignored
+}
+
+# not_ignored: drops paths whose FOLDER is gitignored (a virtualenv, a cache). An ignored file in a normal
+# folder stays: a gitignored lockfile is still what the project installs from.
+not_ignored() {
+  local list skip
+  list=$(cat); [ -n "$list" ] || return 0
+  skip=$(sed 's#/[^/]*$##' <<< "$list" | sort -u | git -c core.quotePath=false check-ignore --stdin 2>/dev/null)
+  if [ -z "$skip" ]; then printf '%s\n' "$list"; return 0; fi
+  { printf '%s\n' "$skip"; echo "--"; printf '%s\n' "$list"; } | awk '
+    !body { if ($0 == "--") body = 1; else ign[$0] = 1; next }
+    { d = $0; sub(/\/[^\/]*$/, "", d); if (!(d in ign)) print }'
 }
 
 clean()      { echo "  ✅ $1: clean"; }
@@ -44,6 +56,18 @@ unverified() {
   [ -s "$LOG" ] && tail -3 "$LOG" | cut -c1-200 | sed 's/^/     /'
   UNVERIFIED="${UNVERIFIED}  - $1: $2
 "
+}
+
+# ng_library <dir> <npm lockfile> → 0 for an Angular library (ng-package.json) whose dependencies the workspace
+# lockfile installs. Its package.json is what npm publishes, not a project of its own.
+ng_library() {
+  local n
+  [ -f "$1/ng-package.json" ] || return 1
+  for n in $(awk '/"(dependencies|optionalDependencies)"[[:space:]]*:/ { on = 1; sub(/^.*[dD]ependencies"[[:space:]]*:[[:space:]]*[{]/, "") }
+                  on { line = $0; if (line ~ /}/) { sub(/}.*/, "", line); on = 0 }
+                       while (match(line, /"[^"]+"[[:space:]]*:/)) { k = substr(line, RSTART + 1); sub(/".*/, "", k); print k; line = substr(line, RSTART + RLENGTH); sub(/^[[:space:]]*"[^"]*"/, "", line) } }' "$1/package.json"); do
+    grep -qF "\"node_modules/$n\"" "$2" || return 1
+  done
 }
 
 # js_covered <dir> → 0 when a lockfile covers the package.json in <dir>: one beside it, or one above
@@ -57,7 +81,7 @@ js_covered() {
       case "$l" in
         pnpm-lock.yaml) grep -qE "^  ['\"]?$(sed 's/[.[*^$+?(){}|]/\\&/g' <<< "$rel")['\"]?:" "$d/$l" ;;
         yarn.lock)      grep -q '"workspaces"' "$d/package.json" 2>/dev/null ;;
-        *)              grep -qF "\"$rel\": {" "$d/$l" ;;
+        *)              grep -qF "\"$rel\": {" "$d/$l" || ng_library "$1" "$d/$l" ;;
       esac
       return
     done
@@ -112,6 +136,8 @@ audit_dotnet() {  # audit_dotnet <sln|csproj>
   local rc label="${1#./}"
   RAN=1; : > "$LOG"
   command -v dotnet >/dev/null 2>&1 || { unverified "$label" "dotnet is not installed"; return; }
+  # CI restores the solution; a project outside it has no assets yet.
+  case "$1" in *.csproj) [ -f "$(dirname "$1")/obj/project.assets.json" ] || dotnet restore "$1" >/dev/null 2>&1 ;; esac
   dotnet list "$1" package --vulnerable --include-transitive > "$LOG" 2>&1; rc=$?
   if grep -qi 'has the following vulnerable' "$LOG"; then
     grep '>' "$LOG" | head -20 > "$LOG.v"; mv "$LOG.v" "$LOG"; vulnerable "$label (NuGet)"
@@ -185,7 +211,9 @@ while IFS= read -r f; do
   [ -n "$f" ] || continue
   case "$f" in
     # A pyproject that only configures tools (ruff, pytest) declares nothing to audit.
-    *pyproject.toml) grep -qE '^dependencies[[:space:]]*=|^\[(project\.optional-dependencies|dependency-groups|tool\.poetry)' "$f" || continue ;;
+    *pyproject.toml) grep -qE '^dependencies[[:space:]]*=|^\[(project\.optional-dependencies|dependency-groups|tool\.poetry)' "$f" || continue
+                     # Poetry's own format, which pip-audit cannot read: the exported requirements.txt is scanned
+                     ! grep -qE '^\[project\]' "$f" && [ -f "$(dirname "$f")/requirements.txt" ] && continue ;;
     *Pipfile) [ -f "$(dirname "$f")/requirements.txt" ] && continue
               RAN=1; : > "$LOG"; unverified "${f#./}" "pip-audit cannot read a Pipfile — export it: pipenv requirements > requirements.txt"; continue ;;
   esac

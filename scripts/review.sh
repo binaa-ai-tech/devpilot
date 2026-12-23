@@ -194,16 +194,16 @@ only_version_lines() {
   local changed now
   [ "$2" = VERSION ] && return 0
   now=$(bash scripts/version.sh current 2>/dev/null)
-  changed=$(gd -U0 "$1" HEAD -- ":(top,literal)$2" | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)')
+  changed=$(gd --text -U0 "$1" HEAD -- ":(top,literal)$2" | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)')
   grep -qvE '^[+-][[:space:]]*("version"[[:space:]]*:[[:space:]]*"[^"]*",?|<Version>[^<]*</Version>)[[:space:]]*$' <<< "$changed" && return 1
   # a <Version> or "version" line can also belong to a dependency: the new value must be ours
   ! grep '^+' <<< "$changed" | grep -vF -e "\"$now\"" -e ">$now<" | grep . >/dev/null
 }
 
-# open_findings <report> → 🔴 table rows whose Status is not "fixed in <commit of this branch>"
+# open_findings <report> → table rows of severity 🔴 whose Status is not "fixed in <commit of this branch>"
 open_findings() {
   local row st sha
-  grep -E '^[[:space:]]*\|.*🔴' "$1" | while IFS= read -r row; do
+  grep -E '^[[:space:]]*\|[^|]*🔴' "$1" | while IFS= read -r row; do
     st=$(sed -E 's/[[:space:]]*\|?[[:space:]]*$//; s/.*\|[[:space:]]*//' <<< "$row" | tr -d '`*')
     sha=$(sed -nE 's/^[Ff]ixed in ([0-9a-f]{7,40})$/\1/p' <<< "$st")
     [ -n "$sha" ] && git merge-base --is-ancestor "$sha" HEAD 2>/dev/null && continue

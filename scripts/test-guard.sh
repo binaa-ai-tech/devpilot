@@ -113,19 +113,32 @@ has_case() {
 
 pascal() { awk -F'[-._]' '{ for (i = 1; i <= NF; i++) printf "%s%s", toupper(substr($i,1,1)), substr($i,2) }' <<< "$1"; }
 
+# npm packages the repo installs ("@angular/router"), not its own workspaces: an import of one is no test of our file.
+EXTERNAL=$(printf '%s\n' "$ALL_FILES" | grep -E '(^|/)package\.json$' | tr '\n' '\0' | xargs -0 grep -ohE '"[^"]+"[[:space:]]*:[[:space:]]*"([~^<>=v]*[0-9][^"]*|latest|next|npm:[^"]*|catalog:[^"]*)"' 2>/dev/null | sed -E 's/^"([^"]+)".*/\1/' | sort -u | tr '\n' ' ')
+
+# same_name <source-path> → how many files in the repo carry its file name
+same_name() { printf '%s\n' "$ALL_FILES" | awk -v b="$(basename "$1" | tr '[:upper:]' '[:lower:]')" '{ f = tolower($0); sub(/.*\//, "", f); if (f == b) n++ } END { print n + 0 }'; }
+
 # imports_web <test-file> <source-path> → 0 when an import / require / mock in the test resolves to the source
 imports_web() {
   grep -oE "(from|import|require|[Mm]ock|importActual|importOriginal)[[:space:]]*(<[^>]*>)?[[:space:]]*\(?[[:space:]]*['\"][^'\"]+['\"]" "$1" 2>/dev/null \
-    | sed -E "s/^[^'\"]*['\"]//; s/['\"]$//" | awk -v dir="$(dirname "$1")" -v src="$2" '
+    | sed -E "s/^[^'\"]*['\"]//; s/['\"]$//" | awk -v dir="$(dirname "$1")" -v src="$2" -v n="$(same_name "$2")" -v ext=" $EXTERNAL" '
       function strip(p) { sub(/\.(js|jsx|ts|tsx|mjs|vue)$/, "", p); return p }
-      BEGIN { src = strip(src) }
-      { p = strip($0)
+      BEGIN { src = strip(src); base = src; sub(/.*\//, "", base); one = (n + 0 <= 1) }
+      { split($0, s, "/"); pkg = ($0 ~ /^@/) ? s[1] "/" s[2] : s[1]
+        if (index(ext, " " pkg " ")) next                  # a library, whatever its last word is
+        p = strip($0)
         if (p ~ /^\./) {                                   # ./order · ../orders/order → resolved from the test
-          n = split(dir "/" p, a, "/"); k = 0
-          for (i = 1; i <= n; i++) { if (a[i] == "" || a[i] == ".") continue; if (a[i] == ".." && k > 0) k--; else o[++k] = a[i] }
+          m = split(dir "/" p, a, "/"); k = 0
+          for (i = 1; i <= m; i++) { if (a[i] == "" || a[i] == ".") continue; if (a[i] == ".." && k > 0) k--; else o[++k] = a[i] }
           r = ""; for (i = 1; i <= k; i++) r = r (i > 1 ? "/" : "") o[i]
-        } else { r = p; sub(/^[^\/]*\//, "", r) }           # @app/orders/order → everything after the alias
-        if (r == src || (p !~ /^\./ && p ~ /\// && substr("/" src, length(src) + 1 - length(r)) == "/" r)) hit = 1
+          if (r == src) hit = 1; next
+        }
+        r = p; sub(/^[^\/]*\//, "", r)                       # @app/orders/order → everything after the alias
+        leaf = p; sub(/.*\//, "", leaf)
+        # an alias hides the folder: with one file of that name the last word is enough, else the folder must fit
+        if (p ~ /\// && leaf == base && one) hit = 1
+        if (r ~ /\// && substr("/" src, length(src) + 1 - length(r)) == "/" r) hit = 1
       }
       END { exit !hit }'
 }
@@ -165,9 +178,8 @@ uses() {
 # belongs <test-file> <source-path> → 0 when a test named after the source is about THIS file. With two
 # utils.ts in the repo, users/utils.spec.ts says nothing about orders/utils.ts.
 belongs() {
-  local n dir
-  n=$(printf '%s\n' "$ALL_FILES" | awk -v b="$(basename "$2" | tr '[:upper:]' '[:lower:]')" '{ f = tolower($0); sub(/.*\//, "", f); if (f == b) n++ } END { print n + 0 }')
-  [ "$n" -gt 1 ] || return 0
+  local dir
+  [ "$(same_name "$2")" -gt 1 ] || return 0
   dir=$(dirname "$2")
   [ "$(dirname "$1")" = "$dir" ] && return 0
   [ "$dir" != . ] && case "/$(dirname "$1")/" in *"/${dir##*/}/"*) return 0 ;; esac
