@@ -97,7 +97,10 @@ case "$(bash "$DIR/git-host.sh")" in
     fi
     REPO_PATH=$(dp_remote_url | sed -E 's#.*github\.com[:/]##; s/\.git$//')
     echo "https://github.com/${REPO_PATH}/compare/${BASE}...${BRANCH}?expand=1"
-    [ "$MERGE" = 1 ] || echo "⚠️  not to be merged by DevPilot: if the PR exists and has auto-merge on, switch it off." >&2
+    if [ "$MERGE" != 1 ]; then
+      echo "ℹ️  gh not available — create the PR with the GitHub MCP tools (title: $TITLE) and do NOT merge it: a person does. If it exists with auto-merge on, switch that off." >&2
+      exit 3
+    fi
     echo "ℹ️  gh not available — create/merge the PR with the GitHub MCP tools (title: $TITLE, merge_method: $METHOD$([ "$KEEP" = 1 ] && echo ', keep the branch'))." >&2
     exit 3
     ;;

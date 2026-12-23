@@ -90,10 +90,11 @@ npm_sources() {
     | ($p | map(strings)) as $k | ($k[-1] // "") as $key | ($k[-2] // "") as $in
     | if $key == "resolved" then (if ($lock | getpath($p[:-1]) | .link) == true then "link:" + $v else $v end)
       elif ($v | test("[/:]") | not) or ($v | test("^(npm|workspace):")) then empty
-      elif ($key | test("^(version|from|tarball)$")) or ($in | test("^((dev|peer|optional)?[dD]ependencies|requires)$"))
-        then (if ($v | startswith("file:")) then empty else $v end)   # the folder has an entry of its own, checked there
-      elif ($key | test("^(name|integrity|license|homepage|url|funding|deprecated|bundled?Dependencies)$"))
-        or ($in | test("^(bin|engines|funding|licenses?)$")) then empty
+      elif ($in | test("^((dev|peer|optional)?[dD]ependencies|requires)$"))
+        then (if ($v | startswith("file:")) then empty else $v end)   # what it names has an entry of its own, checked there
+      elif ($key | test("^(version|from|tarball)$")) then $v
+      elif ($key | test("^(name|integrity|license|homepage|url|funding|deprecated|bundled?Dependencies|workspaces)$"))
+        or ($in | test("^(bin|engines|funding|licenses?|workspaces)$")) then empty
       else $v end
     ] | map(gsub("[\n\r]"; "_")) | unique | .[]' 2>/dev/null
 }
@@ -116,7 +117,7 @@ foreign_links() {
     *)
       # No lockfile needs an escape other than \" — one that has it is spelling something out of sight.
       gd --text "$2"...HEAD -- ":(top,literal)$1" | grep -a '^+' \
-        | grep -aoE '[A-Za-z][A-Za-z+]*:(\\\\|/)+[^/" ]+|(github|gitlab|bitbucket|gist):[A-Za-z0-9][^" ]*|git@[^:/" ]+:|\\([^"]|$)|^\+ +"?resolved"?:? +"[^"]*"' \
+        | grep -aoE '[A-Za-z][A-Za-z+]*:(\\\\|/)+[^/" ]+|([Hh][Tt][Tt][Pp][Ss]?|git\+[a-z]+|ssh):[^/" ][^" ]*|(github|gitlab|bitbucket|gist):[A-Za-z0-9][^" ]*|git@[^:/" ]+:|\\([^"]|$)|^\+ +"?resolved"?:? +"[^"]*"' \
         | sort -u | grep -avE "^$usual\$|^\+ +\"?resolved\"?:? +\"$usual/" | tr '\n' ' ' ;;
   esac
 }

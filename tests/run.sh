@@ -418,6 +418,9 @@ assert_contains "$(git -C "$W/app" branch --show-current)" "msk-11" "…and stay
 assert_contains "$(cat "$W/err")" "this checkout is at" "…and says why"; [ -s "$W/gh/disarmed" ] && ok "…a waiting auto-merge is switched off" || no "…a waiting auto-merge is switched off"
 ( cd "$W/app" && rm -f "$W/gh/disarmed" && git checkout -q -b feature/gate origin/develop && echo '# weaker' >> scripts/audit.sh && git commit -qam "chore: gate" && PATH="$FG:$PATH" bash scripts/open-pr.sh develop "t" "b" >/dev/null 2>&1 ); assert_code "$?" "3" "github: a PR that edits a gate waits for a person"
 [ -s "$W/gh/disarmed" ] && ok "…and an auto-merge from an earlier run is switched off" || no "…and an auto-merge from an earlier run is switched off"
+NOGH=$(mktemp -d); printf '#!/bin/sh\nexit 1\n' > "$NOGH/gh"; chmod +x "$NOGH/gh"
+OUT=$( cd "$W/app" && PATH="$NOGH:$PATH" bash scripts/open-pr.sh develop "t" "b" 2>&1 ); assert_contains "$OUT" "do NOT merge it" "github without gh: a held PR is never offered for merging"
+assert_eq "$(grep -c 'merge_method' <<< "$OUT")" "0" "…and no second message says otherwise"; rm -rf "$NOGH"
 ( cd "$W/app" && git checkout -q feature/late && git branch -qD feature/gate )
 ( cd "$W/app" && FAKE_GH_STUCK=1 PATH="$FG:$PATH" bash scripts/open-pr.sh develop "t" "b" >/dev/null 2>"$W/err" ); assert_contains "$(cat "$W/err")" "may still be on" "…and when it stays on, a person is told to do it"
 assert_eq "$(git -C "$W/origin.git" ls-tree --name-only develop | grep -c late)" "0" "…develop does not have it"
@@ -2023,7 +2026,7 @@ assert_eq "$(grep -c 'github.com' "$PK/PACKET.md")" "0" "…but a sponsor link i
 lock() { ( cd "$D" && git reset -q --hard HEAD~1 && mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" > "$1" && git add -A && git commit -qm "chore: lock" ); OUT=$(rv packet r1); }
 for L in '"funding": {}, "resolved": "https://evil.example/x.tgz"' '"resolved": "https:\/\/evil.example/x.tgz"' '"resolved": "HTTPS://evil.example/x.tgz"' '"resolved": "git@evil.example:a.git"' \
   '"resolved": "https:\u002f\u002fevil.example/x.tgz"' '"resolved": "https:/evil.example/x.tgz"' '"resolved": "evil/pkg#abc"' '"resolved" : "evil/pkg#abc"' $'"resolved":\n"evil/pkg#abc"' '"r\u0065solved": "evil/pkg"' \
-  '"resolved": "https:evil.example/x?https://registry.npmjs.org/"' '"resolved": "https://registry.npmjs.org@evil.example/x"' '"version": "github:evil/pkg"' '"dependencies": {"b": "evil/pkg"}' '"peerDependencies": {"url": "https://evil.example/b.tgz"}' '"requires": {"b": "evil/pkg"}' '"somethingNew": "https://evil.example/b.tgz"' '"link": true, "resolved": "nowhere"' '"resolved": "x", }'; do
+  '"resolved": "https:evil.example/x?https://registry.npmjs.org/"' '"resolved": "https://registry.npmjs.org@evil.example/x"' '"version": "github:evil/pkg"' '"dependencies": {"b": "evil/pkg"}' '"peerDependencies": {"url": "https://evil.example/b.tgz"}' '"requires": {"b": "evil/pkg"}' '"somethingNew": "https://evil.example/b.tgz"' '"version": "file:../../outside/evil.tgz"' '"link": true, "resolved": "nowhere"' '"resolved": "x", }'; do
   lock package-lock.json "{\"packages\": {\"node_modules/a\": {$L}}}"
   assert_contains "$OUT" "package-lock.json adds links to" "a foreign download is seen however it is written: $L"
 done
@@ -2034,9 +2037,10 @@ done
 lock yarn.lock "$(printf 'a@1:\n  "resolved" "evil/pkg#abc"')"; assert_contains "$OUT" "yarn.lock adds links to" "…with a quoted key"
 lock yarn.lock "$(printf 'a@1:\n  resolved "https://registry.yarnpkg.com/a/-/a-1.tgz#abc"\n  integrity sha512-x')"; assert_contains "$OUT" "TIER=single" "the usual yarn registry is no alarm"
 lock pnpm-lock.yaml 'resolution: {integrity: x, tarball: "https:\/\/evil.example/x.tgz"}'; assert_contains "$OUT" "pnpm-lock.yaml adds links to" "…and in a pnpm-lock.yaml"
+lock pnpm-lock.yaml 'resolution: {integrity: x, tarball: https:evil.example/x.tgz}'; assert_contains "$OUT" "pnpm-lock.yaml adds links to" "…also without slashes"
 lock poetry.lock 'markers = "python_version < \"3.8\""'; assert_contains "$OUT" "TIER=single" "a quoted marker in a poetry.lock is no alarm"
 lock packages.lock.json '{"dependencies": {"net10.0": {"A": {"type": "Direct", "resolved": "1.2.3"}}}}'; assert_contains "$OUT" "TIER=single" "a NuGet lockfile with plain versions is no alarm"
-lock web/package-lock.json '{"packages": {"": {"dependencies": {"b": "^1.0.0", "c": "npm:d@1"}}, "node_modules/b": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/b/-/b.tgz", "license": "(MIT OR CC0/1)", "bin": {"b": "bin/b.js"}, "bundleDependencies": ["@x/y"], "engines": {"node": ">=18"}, "peerDependencies": {"p": "^1 || ^2"}, "funding": [{"url": "https://github.com/sponsors/b"}, "https://b.example"]}, "node_modules/s": {"resolved": "../src", "link": true}, "packages/app": {"dependencies": {"s": "file:../../../src"}}}}'
+lock web/package-lock.json '{"packages": {"": {"workspaces": ["packages/*"], "dependencies": {"b": "^1.0.0", "c": "npm:d@1"}}, "node_modules/b": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/b/-/b.tgz", "license": "(MIT OR CC0/1)", "bin": {"b": "bin/b.js"}, "bundleDependencies": ["@x/y"], "engines": {"node": ">=18"}, "peerDependencies": {"p": "^1 || ^2"}, "funding": [{"url": "https://github.com/sponsors/b"}, "https://b.example"]}, "node_modules/s": {"resolved": "../src", "link": true}, "packages/app": {"dependencies": {"s": "file:../../../src"}}}}'
 assert_contains "$OUT" "TIER=single" "a lockfile in a subfolder: registry, sponsor link and workspace folder are no alarm"
 ( cd "$D" && git reset -q --hard HEAD~1 && echo 'class A { void G() { Process.Start("sh"); } }' > src/A.g.cs && git add -A && git commit -qm "feat: g" ); OUT=$(rv packet r1)
 assert_contains "$OUT" "sensitive code: Process.Start" "a .g.cs without a generator's header is read like any code"
