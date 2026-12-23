@@ -12,7 +12,7 @@
 #   pr-create <base> <title> <body-file|text> [--items "ADO-1 ADO-2"]   → PR URL
 #   pr-show <id>        STATUS= MERGE_STATUS= POLICIES_* URL= (key=value lines)
 #   pr-complete <id> [--head <reviewed-sha>] [--merge-commit] [--keep-branch]
-#                       auto-complete (squash + delete branch by default); exit 0 merged, 3 waiting
+#                       auto-complete (squash + delete branch by default); exit 0 merged, 3 not merged: armed and waiting, head-moved or unprotected
 #   pr-threads <id>     active review threads (TSV: thread-id  file:line  author  text)
 #   pr-reply <id> <thread-id> <text> [--resolve]
 #   ci <pr-id|branch> [--log]   latest pipeline run (+ failed-step log tails)
@@ -326,11 +326,17 @@ case "$cmd" in
     esac; shift; done
     R=$(_az GET "$REPO_API/pullrequests/$ID?$V") || exit 1
     [ "$(echo "$R" | jq -r '.status')" = "completed" ] && { echo "merged"; exit 0; }
-    TIP=$(echo "$R" | jq -r '.lastMergeSourceCommit.commitId // "unknown"')
-    if [ -n "$WANT" ] && [ "$TIP" != "$WANT" ]; then
-      echo "not merged: the PR is at $TIP, the reviewed commit is $WANT. Review the new commits, or run again if you have just pushed." >&2
-      echo "head-moved"; exit 3
-    fi
+    # Azure compares nothing by itself: an auto-complete armed for the reviewed commit would merge a later one.
+    head_moved() {
+      [ -n "$WANT" ] && [ "$1" != "$WANT" ] || return 1
+      if _az PATCH "$REPO_API/pullrequests/$ID?$V" '{"autoCompleteSetBy":{"id":"00000000-0000-0000-0000-000000000000"}}' >/dev/null; then
+        echo "not merged, auto-complete is off: the PR is at $1, the reviewed commit is $WANT. Review the new commits, or run again if you have just pushed." >&2
+      else
+        echo "❌ the PR is at $1, the reviewed commit is $WANT, and auto-complete could not be switched off — cancel it on the PR page NOW." >&2
+      fi
+      echo "head-moved"
+    }
+    head_moved "$(echo "$R" | jq -r '.lastMergeSourceCommit.commitId // "unknown"')" && exit 3
     # Without a build-validation policy, auto-complete would merge instantly with no
     # server-side CI. Refuse unless explicitly allowed.
     PID=$(echo "$R" | jq -r '.repository.project.id')
@@ -347,11 +353,14 @@ case "$cmd" in
       mergeCommitMessage:"\(.title) (PR \(.pullRequestId))"}}')" >/dev/null || exit 1
     WAIT="${AZDO_MERGE_WAIT:-120}"; T=0
     while [ "$T" -lt "$WAIT" ]; do
-      S=$(_az GET "$REPO_API/pullrequests/$ID?$V" | jq -r '"\(.status) \(.mergeStatus // "")"')
+      R=$(_az GET "$REPO_API/pullrequests/$ID?$V"); S=$(echo "$R" | jq -r '"\(.status) \(.mergeStatus // "")"')
+      TIP=$(echo "$R" | jq -r '.lastMergeSourceCommit.commitId // empty')
       case "$S" in
-        completed*) echo "merged"; exit 0 ;;
+        completed*) [ -z "$WANT" ] || [ "$TIP" = "$WANT" ] || echo "⚠️  merged at ${TIP:-an unknown commit}, not at the reviewed $WANT — review what came in." >&2
+                    echo "merged"; exit 0 ;;
         *conflicts*) echo "conflicts"; exit 1 ;;
       esac
+      [ -z "$TIP" ] || { head_moved "$TIP" && exit 3; }
       sleep 10; T=$((T + 10))
     done
     echo "auto-complete armed — completes when branch policies pass"

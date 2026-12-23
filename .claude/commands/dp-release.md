@@ -72,7 +72,7 @@ Wait for the SIT job/stage and report its result.
    `main` and `develop` are protected, so this goes **through PRs**: release → `main` (merge commit)
    → tag `v<VERSION>` on main → release → `develop` (merge commit) → delete the branch. Exit 3 = a PR
    is open but not merged yet (checks running, an approval, or no `gh` — then merge it with
-   `mcp__github__merge_pull_request`, `merge_method: "merge"`); re-run the same command once it
+   `mcp__github__merge_pull_request`, `merge_method: "merge"`, while the PR's head is still the commit you checked); re-run the same command once it
    merged — finished steps are skipped. A conflict on the back-merge → `/dp-pr <PR>`.
 4. Release notes on the shipped items (they were closed at merge time) — the changelog knows them:
    ```bash

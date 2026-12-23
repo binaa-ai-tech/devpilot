@@ -75,7 +75,7 @@ in_workspaces() {
   local re
   [ -f "$2" ] || return 1
   while IFS= read -r re; do [ -n "$re" ] && grep -qE "^$re\$" <<< "$1" && return 0; done <<EOF
-$(tr -d '\n' < "$2" | sed -nE 's/.*"workspaces"[[:space:]]*:[[:space:]]*([[{])/\1/p' | sed -E 's/^[{][^}]*"packages"[[:space:]]*:[[:space:]]*//' \
+$(tr -d '\n' < "$2" | grep -oE '"workspaces"[[:space:]]*:[[:space:]]*[[{].*' | sed 's/^[^[{]*//' | sed -E 's/^[{][^}]*"packages"[[:space:]]*:[[:space:]]*//' \
   | grep -oE '^\[[^]]*]' | grep -oE '"[^"]+"' \
   | sed -E 's/"//g; s#^\./##; s#/$##; s/[.+^$(){}|]/\\&/g; s#\*\*#@@#g; s#\*#[^/]*#g; s#@@#.*#g')
 EOF

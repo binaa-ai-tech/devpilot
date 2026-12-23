@@ -221,6 +221,10 @@ assert_code "$RC" "0" "azure: AZDO_ALLOW_UNPROTECTED=1 is the explicit opt-out"
 rm -f "$MOCK_LOG.merged"; : > "$MOCK_LOG"
 OUT=$( cd "$D" && MOCK_HEAD=0123abc PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" 2>&1 ); assert_code "$?" "3" "azure: a commit pushed after the review is not merged"
 assert_contains "$OUT" "the PR is at 0123abc" "…and says so"; assert_eq "$(grep -c mergeStrategy "$MOCK_LOG")" "0" "…auto-complete is not armed either"
+assert_contains "$(cat "$MOCK_LOG")" '"autoCompleteSetBy":{"id":"00000000-0000-0000-0000-000000000000"}' "…and one that was armed before is switched off"
+rm -f "$MOCK_LOG.merged"; : > "$MOCK_LOG"
+OUT=$( cd "$D" && MOCK_HEAD_AFTER=0123abc PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" 2>&1 ); assert_code "$?" "3" "azure: a push while auto-complete waits stops it"
+assert_contains "$(cat "$MOCK_LOG")" '00000000-0000-0000-0000-000000000000' "…by switching it off"
 # Branch policies + environments
 : > "$MOCK_LOG"
 ( cd "$D" && PATH="$MOCKBIN:$PATH" bash scripts/azdo.sh protect develop --reviewers 1 --build 55 >/dev/null 2>&1 ); RC=$?
@@ -403,7 +407,8 @@ assert_contains "$(git -C "$W/app" branch --show-current)" "msk-11" "…and stay
 # after a rollback main still holds the release that was pulled: the hotfix tag must not
 ( cd "$W/app" && echo hot2 > h2.txt && git add -A && git commit -qm "fix: rolled-back" ) >/dev/null 2>&1
 ( cd "$W/app" && git push -q origin HEAD:refs/heads/feature/late && git checkout -q -b feature/late && echo l > late.txt && git add -A && git commit -qm late && git push -q origin feature/late && git reset -q --hard HEAD~1 \
-  && PATH="$FG:$PATH" bash scripts/open-pr.sh develop "t" "b" >/dev/null 2>&1 ); assert_code "$?" "3" "github: a commit pushed after the review is not merged"
+  && PATH="$FG:$PATH" bash scripts/open-pr.sh develop "t" "b" >/dev/null 2>"$W/err" ); assert_code "$?" "3" "github: a commit pushed after the review is not merged"
+assert_contains "$(cat "$W/err")" "this checkout is at" "…and says why"; [ -s "$W/gh/disarmed" ] && ok "…a waiting auto-merge is switched off" || no "…a waiting auto-merge is switched off"
 assert_eq "$(git -C "$W/origin.git" ls-tree --name-only develop | grep -c late)" "0" "…develop does not have it"
 ( cd "$W/app" && git checkout -q hotfix/msk-11-rolled-back && git branch -qD feature/late )
 ( cd "$W/app" && FAKE_GH_BLOCK=1 PATH="$FG:$PATH" bash scripts/git-flow.sh hotfix-finish 1.6.1 >/dev/null 2>&1 ); assert_code "$?" "3" "hotfix-finish waits for the PR into main"
@@ -862,7 +867,7 @@ printf '#!/bin/sh\necho "0 vulnerabilities found"\n' > "$F/yarn"; chmod +x "$F/y
 printf '{\n  "workspaces": [\n    "pk/*"\n  ]\n}\n' > "$A/package.json"; echo '{"dependencies":{"l":"1"}}' | tee "$A/pk/one/package.json" > "$A/tools/web/package.json"
 OUT=$(audit); assert_contains "$OUT" "tools/web/package.json: NOT VERIFIED" "audit: a folder outside the yarn workspaces is not covered"
 assert_eq "$(grep -c 'pk/one' <<< "$OUT")" "0" "…a workspace is"
-printf '{\n  "workspaces": {"nohoist": ["**/x"], "packages": ["pk/*"]},\n  "scripts": {"workspaces": "echo"}\n}\n' > "$A/package.json"; OUT=$(audit)
+printf '{\n  "workspaces": {"nohoist": ["**/x"], "packages": ["pk/*"]},\n  "scripts": {"workspaces": "echo"},\n  "knip": {"workspaces": {"pk/one": {}}}\n}\n' > "$A/package.json"; OUT=$(audit)
 assert_eq "$(grep -c 'pk/one' <<< "$OUT")" "0" "…also when nohoist comes before packages"; rm -rf "$A/pk" "$A/tools" "$A/yarn.lock" "$A/package.json"
 printf '[project]\nname = "x"\ndependencies = ["y"]\n' > "$A/pyproject.toml"; : > "$F/pip.args"
 echo 'fastapi==0.1' > "$A/requirements.txt"; audit >/dev/null
@@ -2011,6 +2016,11 @@ done
 assert_contains "$OUT" "sensitive code: Process.Start" "a .g.cs without a generator's header is read like any code"
 ( cd "$D" && git reset -q --hard HEAD~1 && printf '{"a": {\n"resolved": "https://registry.npmjs.org/a/-/a.tgz"},\n"b": {"resolved": "src", "link": true}}\n' > package-lock.json && git commit -qam "chore: lock" )
 assert_contains "$(rv packet r1)" "TIER=single" "the usual registry and a workspace folder are no alarm"
+UTF=$(locale -a 2>/dev/null | grep -iE '^(C|en_US)\.utf-?8$' | sed -n 1p)
+( cd "$D" && git reset -q --hard HEAD~1 && printf '{"a": {\n"x": "caf\351",\n"resolved": "https://evil.example/\351.tgz"}}\n' > package-lock.json && git commit -qam "chore: lock" )
+assert_contains "$(LC_ALL="${UTF:-C}" rv packet r1)" "evil.example" "one invalid byte does not end the lockfile check"
+( cd "$D" && git reset -q --hard HEAD~1 && printf '// caf\351\nclass E { void G() { Process.Start("sh"); } }\n' > src/E.cs && git add -A && git commit -qm "feat: e" )
+assert_contains "$(LC_ALL="${UTF:-C}" rv packet r1)" "sensitive code: Process.Start" "…nor the look for risky calls"
 ( cd "$D" && git reset -q --hard HEAD~1 && printf '// generated\nclass E { void G() { Process.Start("sh"); } }\n' > src/E.Designer.cs && git add -A && git commit -qm "feat: d" ); OUT=$(rv packet r1)
 assert_contains "$OUT" "TIER=full" "a risky call in a file that says it is generated gets the full review"
 assert_contains "$(cat "$PK/PACKET.md")" "read this file: it calls Process.Start" "…and the packet points at it"

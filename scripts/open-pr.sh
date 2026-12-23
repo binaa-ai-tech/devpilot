@@ -65,7 +65,7 @@ case "$(bash "$DIR/git-host.sh")" in
     [ "$MERGE" = 1 ] || exit 3
     AZ_OPTS=(--head "$(git rev-parse HEAD)"); [ "$METHOD" = "merge" ] && AZ_OPTS+=(--merge-commit); [ "$KEEP" = 1 ] && AZ_OPTS+=(--keep-branch)
     bash "$DIR/azdo.sh" pr-complete "${PR_URL##*/}" "${AZ_OPTS[@]}" >&2
-    exit $?   # 0 merged · 3 auto-complete armed · 1 conflicts/error
+    exit $?   # 0 merged · 3 not merged (armed, head moved, unprotected) · 1 conflicts/error
     ;;
   github)
     if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
@@ -77,6 +77,12 @@ case "$(bash "$DIR/git-host.sh")" in
       [ "$MERGE" = 1 ] || exit 3
       GH_OPTS=("--$METHOD" --match-head-commit "$(git rev-parse HEAD)"); [ "$KEEP" = 0 ] && GH_OPTS+=(--delete-branch)
       gh pr merge "${PR_URL##*/}" "${GH_OPTS[@]}" >/dev/null 2>&1 && exit 0
+      TIP=$(gh pr view "${PR_URL##*/}" --json headRefOid -q .headRefOid 2>/dev/null)
+      if [ -n "$TIP" ] && [ "$TIP" != "$(git rev-parse HEAD)" ]; then
+        gh pr merge "${PR_URL##*/}" --disable-auto >/dev/null 2>&1
+        echo "not merged: the PR is at $TIP, this checkout is at $(git rev-parse HEAD). Pull $BRANCH and review what is new." >&2
+        exit 3
+      fi
       # Required checks still running → arm auto-merge instead of failing.
       gh pr merge "${PR_URL##*/}" "${GH_OPTS[@]}" --auto >/dev/null 2>&1 \
         && echo "ℹ️  auto-merge armed — merges when required checks pass" >&2

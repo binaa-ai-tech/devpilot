@@ -199,7 +199,7 @@ echo "open-pr rc=$PR_RC (0 merged · 3 open/waiting · 1 error)"
 > moment branch policies pass). **GitHub** → `gh` (merge, or `--auto` while checks run). **GitHub
 > without `gh`** (Claude Code on the web) → rc 3 with a compare URL: create the PR with
 > `mcp__github__create_pull_request`, then merge with `mcp__github__merge_pull_request`
-> (`merge_method: "squash"`) once the ladder is green. Never stop at the compare URL.
+> (`merge_method: "squash"`) once the ladder is green and only while the PR's head is still the reviewed SHA. Never stop at the compare URL.
 
 Resolve by exit code:
 - **`PR_RC = 0`** — merged. → Step 7.

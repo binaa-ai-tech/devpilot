@@ -86,12 +86,14 @@ is_noise() {
 foreign_links() {
   local usual='https://(registry\.npmjs\.org|registry\.yarnpkg\.com|files\.pythonhosted\.org|pypi\.org|api\.nuget\.org)' added v
   # A sponsor or home page link installs nothing: drop that one value, never the line it stands on.
+  # Bytes, not characters: one invalid byte must not make grep or sed stop reading (-a, LC_ALL=C).
+  local LC_ALL=C; export LC_ALL
   # JSON may write a slash as \/ and any character as \uXXXX: undo the first, report the second.
-  added=$(gd --text "$2"...HEAD -- ":(top,literal)$1" | grep '^+' | sed -E 's#\\/#/#g; s/"(url|homepage|funding)"[[:space:]]*:[[:space:]]*"[^"]*"//g')
+  added=$(gd --text "$2"...HEAD -- ":(top,literal)$1" | grep -a '^+' | sed -E 's#\\/#/#g; s/"(url|homepage|funding)"[[:space:]]*:[[:space:]]*"[^"]*"//g')
   {
-    grep -oE '[A-Za-z][A-Za-z+]*://[^/" ]+|(github|gitlab|bitbucket|gist):[A-Za-z0-9][^" ]*|git@[^:/" ]+:|\\u[0-9A-Fa-f]{4}' <<< "$added" | grep -vE "^$usual\$"
+    grep -aoE '[A-Za-z][A-Za-z+]*:(\\\\|/)+[^/" ]+|(github|gitlab|bitbucket|gist):[A-Za-z0-9][^" ]*|git@[^:/" ]+:|\\u[0-9A-Fa-f]{4}' <<< "$added" | grep -avE "^$usual\$"
     # npm also takes user/repo and https:/host: a "resolved" is a usual registry, a folder of this repository, or foreign.
-    grep -oE '"?resolved"?:?[[:space:]]*"[^"]*"' <<< "$added" | sed -E 's/^[^"]*("resolved"[^"]*)?"//; s/"$//' | grep -vE "^$usual/|://" \
+    grep -aoE '"?resolved"?:?[[:space:]]*"[^"]*"' <<< "$added" | sed -E 's/^[^"]*("resolved"[^"]*)?"//; s/"$//' | grep -avE "^$usual/|://" \
       | while IFS= read -r v; do [ -n "$v" ] && ! git cat-file -e "HEAD:${v#file:}" 2>/dev/null && printf '%s\n' "$v"; done
   } | sort -u | tr '\n' ' '
 }
@@ -133,7 +135,7 @@ cmd_packet() {
 "; why="${why:-$f adds links to: $r}" ;; esac
       # "generated" is a word the author can write: a risky call in such a file still gets the full review.
       case "$f" in *.cs|*generated/*)
-        r=$(gd --text "$ref"...HEAD -- ":(top,literal)$f" | grep '^+' | grep -oE "$SENSITIVE_CODE" | sed -n 1p)
+        r=$(gd --text "$ref"...HEAD -- ":(top,literal)$f" | LC_ALL=C grep -a '^+' | LC_ALL=C grep -aoE "$SENSITIVE_CODE" | sed -n 1p)
         [ -n "$r" ] && { skipped="${skipped%?}  ← read this file: it calls $r
 "; why="${why:-sensitive code in a generated file: $f}"; } ;;
       esac
@@ -166,7 +168,7 @@ EOF
   [ "$n" -gt "${REVIEW_MAX_FILES:-5}" ] && why="${why:-$n source files}"
   [ "$lines" -gt "${REVIEW_MAX_LINES:-150}" ] && why="${why:-$lines changed lines}"
   if [ -z "$why" ]; then
-    r=$(grep -E '^[+-]' "$dir/diff.patch" | grep -oE "$SENSITIVE_CODE" | sed -n 1p)
+    r=$(LC_ALL=C grep -aE '^[+-]' "$dir/diff.patch" | LC_ALL=C grep -aoE "$SENSITIVE_CODE" | sed -n 1p)
     [ -n "$r" ] && why="sensitive code: $r"
   fi
   # The guard's own copy on the base branch counts too: this change may have edited it.

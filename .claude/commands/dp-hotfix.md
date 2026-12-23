@@ -39,7 +39,7 @@ UAT check → PRD through the CD pipeline, behind its approvals. Skips the backl
    ```bash
    VERSION=${VERSION:-$(bash scripts/version.sh next patch --ref origin/main)}
    bash scripts/version.sh bump "$VERSION" >/dev/null && bash scripts/version.sh files | xargs git add
-   git commit -m "chore(release): hotfix v$VERSION" --trailer "Verified: none" --trailer "Unverified-Reason: version files only" && git push -u origin hotfix/<branch name>   # written out: the permission rule matches the text
+   git commit -m "chore(release): hotfix v$VERSION" --trailer "Verified: none" --trailer "Unverified-Reason: version files only" && git push -u origin hotfix/<key in lower case>-<slug>   # written out: the permission rule matches the text
    ```
 6. **Finish after PRD is green** — tags the branch tip, the commit that is live, then brings it into `main` and `develop`:
    ```bash
