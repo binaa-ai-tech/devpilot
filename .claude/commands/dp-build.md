@@ -1,3 +1,7 @@
+---
+description: "Build a sprint: Angular + .NET / Python agents implement it, tests and independent review run, and one versioned PR merges into develop."
+argument-hint: "[sprint-id-or-name]"
+---
 # /dp-build — Build a sprint → versioned PR → merged into develop → items closed
 
 Input: **$ARGUMENTS** — a sprint id or name (from `/dp-sprint`). Empty = the "run first" sprint in
@@ -17,7 +21,8 @@ BUMP=$(awk '/^versioning:/{f=1;next} f&&/^[^[:space:]#]/{f=0} f&&/bump:/{print $
 eval "$(bash scripts/resolve-model.sh suggest "<sprint name + story summaries>")"   # COMPLEXITY, TIER, MODEL
 ```
 Agents run on their role model (`.claude/agents/*.md`); when `TIER=power`, spawn the
-implementation agents with `model: "opus"`.
+implementation agents with `model: "opus"`; when `TIER=lite`, with `model: "haiku"` (if one fails twice, finish
+on the role model). Reviewers never go down to `lite`; on `power` they run on Opus too (`lead-review.md`).
 
 ---
 
@@ -71,7 +76,8 @@ refresh `docs/plans/<slug>.md` from the requirements. **Reuse the saved scope**
 (`docs/tasks/<slug>-scope.md`); only if missing: `bash scripts/scope.sh --save <slug> "<summary>"`.
 Decide the layers each Story touches (frontend / backend / DB).
 
-**L Stories** (or `spec_review: always`): run EGM's **implementation-readiness** stage on the plan
+**A Story that turns out L** is not built: drop it from this sprint, report it, and send it back to be split
+(`definition-of-ready` → Sizing). With `spec_review: always`, run EGM's **implementation-readiness** stage on the plan
 before any code — `.devpilot/egm/skills/egm-review/SKILL.md` with `Step: 9` on
 `docs/plans/<slug>.md`, artifact directory `docs/specs/<slug>/`. Fix its 🔴 Blockers in the plan
 once; anything still open goes into the implementation prompt as a known risk.
@@ -133,15 +139,18 @@ Commit the evidence with the work: `git add docs/tasks/*-evidence docs/feature-m
 
 ## Step 6 — Review gate + version bump + one PR → develop
 
-**Review (Team Lead):** the checklist comes from the base branch, not this branch's copy —
-`bash scripts/rules-guard.sh show .claude/skills/review-checklist/SKILL.md`; `security-scan` over
-auth/input changes, `bash scripts/reliability.sh match` (answer each triggered item with evidence),
-`definition-of-done` — never open around a 🔴 Important. First run
-`bash scripts/rules-guard.sh touched`: exit 1 means the diff edits its own checks — the review and
-the PR body start with the banner it prints, and the PR is never auto-merged. Then:
+**Review — not by this session.** You planned and built this, so you cannot judge it. Follow
+`.devpilot/prompts/team/lead-review.md` (loaded with `bash scripts/rules-guard.sh show`): it builds the
+packet, spawns the independent `review-*` agents, has `review-verifier` check each finding, and writes
+`docs/reviews/<SPRINT_SLUG>.md`. 🔴 findings go to the layer's developer agent, then back to the same
+reviewers — at most 2 rounds. `bash scripts/rules-guard.sh touched` not exiting 0 → the diff edits its own
+checks (a new `test-guard.exempt` entry counts): the review and the PR body start with the banner it prints, and
+`open-pr.sh` opens the PR without merging it. That is the end of the run: report it and leave it to a human.
+Then every gate, in this order — any failure stops the PR:
 ```bash
-STRICT=1 bash scripts/test-guard.sh
-bash scripts/commit-gate.sh mark code-review      # only once the review is APPROVED — feeds the Verified: stamp
+STRICT=1 bash scripts/test-guard.sh && STRICT=1 bash scripts/audit.sh || exit 1
+bash scripts/review.sh gate "docs/reviews/$SPRINT_SLUG.md" || exit 1      # APPROVED, for exactly this code
+bash scripts/commit-gate.sh mark code-review                             # feeds the Verified: stamp
 for KEY in <STORY_KEYS>; do bash scripts/verify.sh gate "$KEY" || exit 1; done   # no passing verify report → no PR
 ```
 
@@ -167,7 +176,7 @@ git commit -m "chore(release): bump version to $VERSION" --trailer "Verified: no
 ### Items
 - [<KEY>](<tracker.sh url KEY>) — <title>   (one line per Story; add `<tracker.sh ref KEY>`)
 ### QA
-<verdict table from docs/qa/<SPRINT_SLUG>.md> · Review: docs/reviews/<slug>.md
+<verdict table from docs/qa/<SPRINT_SLUG>.md> · Review: docs/reviews/<SPRINT_SLUG>.md
 ### Verify
 <the Result line + journey table of each docs/tasks/<KEY>-evidence/verify-report.md, or the written
 "no runtime surface" reason> · feature map: <reviewed | ⚠️ DRAFT — needs owner review>
@@ -190,7 +199,7 @@ echo "open-pr rc=$PR_RC (0 merged · 3 open/waiting · 1 error)"
 > moment branch policies pass). **GitHub** → `gh` (merge, or `--auto` while checks run). **GitHub
 > without `gh`** (Claude Code on the web) → rc 3 with a compare URL: create the PR with
 > `mcp__github__create_pull_request`, then merge with `mcp__github__merge_pull_request`
-> (`merge_method: "squash"`) once the ladder is green. Never stop at the compare URL.
+> (`merge_method: "squash"`) once the ladder is green and only while the PR's head is still the reviewed SHA. Never stop at the compare URL.
 
 Resolve by exit code:
 - **`PR_RC = 0`** — merged. → Step 7.

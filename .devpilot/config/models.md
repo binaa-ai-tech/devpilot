@@ -7,12 +7,14 @@ tier by complexity so hard work gets the strongest model and simple work stays c
 
 | Tier | When | Model (`auto` profile) |
 |------|------|------------------------|
-| `power` | architectural / cross-cutting / high-risk / large changes | `claude-opus-5-5` |
-| `standard` | normal feature & bug work (default) | `claude-sonnet-5-5` |
+| `power` | architectural / cross-cutting / high-risk / large changes | `claude-opus-5-6` |
+| `standard` | normal feature & bug work (default) | `claude-sonnet-5-6` |
 | `lite` | simple / mechanical changes and QA work | `claude-haiku-5-5` |
 
 `scripts/resolve-model.sh suggest "<task>"` classifies a task and returns its tier + model;
-`/dp-build` spawns implementation agents on Opus when a sprint resolves to `power`.
+`/dp-build` spawns implementation agents on that model when a sprint resolves to `power` or `lite`.
+`lite` needs a short task that names a mechanical change (typo, label, colour, docs) and names no sign-in,
+money, customer data, database or API. Anything unclear stays on `standard`.
 
 ## Role models (`project.config.md → models.*`, synced to `.claude/agents/*.md`)
 

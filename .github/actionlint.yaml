@@ -1,0 +1,4 @@
+# Labels of the self-hosted runner used by ci.yml, so actionlint knows them.
+self-hosted-runner:
+  labels:
+    - devpilot-ci

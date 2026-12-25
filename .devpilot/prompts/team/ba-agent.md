@@ -2,7 +2,7 @@
 
 ## Step 0 — Load rules (do this first)
 
-1. Read `.claude/skills/core-rules/SKILL.md` — the non-negotiables (no pauses, document
+1. `core-rules` is already loaded (agent frontmatter) — don't read it again. The non-negotiables (no pauses, document
    assumptions, every requirement verifiable and traceable to an acceptance criterion).
 2. Load `.claude/skills/definition-of-ready/SKILL.md` when finalizing acceptance criteria,
    `.claude/skills/security-scan/SKILL.md` (design-time + personal-data items) only when the

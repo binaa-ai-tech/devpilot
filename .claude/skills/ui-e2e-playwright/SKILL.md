@@ -69,8 +69,9 @@ rendered — never guess selectors from the template.
 - **Assert what the user sees** (row appears, toast text, URL), not internals.
 
 ## Beyond happy paths
-- **Accessibility:** `@axe-core/playwright` — `new AxeBuilder({ page }).analyze()` on each new
-  screen; zero serious/critical violations (`accessibility`).
+- **Accessibility:** `@axe-core/playwright` on each new screen; zero serious/critical violations. Name the tags,
+  because axe's WCAG 2.2 rule is off by default (`accessibility`):
+  `new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()`
 - **Visual regression:** `await expect(page).toHaveScreenshot()` only on stable, design-critical
   screens; mask dynamic regions; baselines are generated in CI's OS image, not locally.
 - **Responsive:** add a mobile project (`devices['Pixel 7']`) for journeys that must work on phones.

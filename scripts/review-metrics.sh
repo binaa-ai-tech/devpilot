@@ -55,14 +55,15 @@ files_of() { git diff-tree --no-commit-id --name-only -r -m --first-parent "$1" 
 
 review_flag() {  # review_flag <pr-sha> <file…> → flagged | not flagged | no review report
   local sha="$1"; shift
-  local reports f r
+  local reports f r text
   reports=$(files_of "$sha" | grep -E '^docs/reviews/.+\.md$' || true)
   [ -z "$reports" ] && { echo "no review report"; return; }
   for f in "$@"; do
     while IFS= read -r r; do
       [ -z "$r" ] && continue
-      git show "$sha:$r" 2>/dev/null | grep -qF "$f" && { echo "flagged"; return; }
-      git show "$sha:$r" 2>/dev/null | grep -qF "$(basename "$f")" && { echo "flagged"; return; }
+      text=$(git show "$sha:$r" 2>/dev/null)
+      grep -qF -- "$f" <<< "$text" && { echo "flagged"; return; }
+      grep -qF -- "$(basename "$f")" <<< "$text" && { echo "flagged"; return; }
     done <<EOF
 $reports
 EOF
@@ -83,7 +84,7 @@ while IFS="$(printf '\t')" read -r sha when subject; do
     kind=""; hit=""
     case "$lsubject" in
       Revert*|revert*)
-        git log -1 --format=%B "$lsha" | grep -qE "reverts commit ${sha:0:7}" && { kind="reverted"; hit=$(printf '%s\n' "$pfiles" | head -3 | tr '\n' ' '); } ;;
+        grep -qE "reverts commit ${sha:0:7}" <<< "$(git log -1 --format=%B "$lsha")" && { kind="reverted"; hit=$(printf '%s\n' "$pfiles" | head -3 | tr '\n' ' '); } ;;
       *)
         [ $((lwhen - when)) -le "$WINDOW" ] || continue
         [ "$(pr_number "$lsubject")" = "$pr" ] && continue

@@ -18,9 +18,9 @@ LAYER="${1:-}"; BASE="${2:-}"
 
 changed_files() {
   {
-    [ -n "$BASE" ] && git diff --name-only "${BASE}...HEAD" 2>/dev/null
-    git diff --name-only 2>/dev/null
-    git diff --cached --name-only 2>/dev/null
+    [ -n "$BASE" ] && git -c core.quotePath=false diff --no-renames --name-only "${BASE}...HEAD" 2>/dev/null
+    git -c core.quotePath=false diff --no-renames --name-only 2>/dev/null
+    git -c core.quotePath=false diff --no-renames --cached --name-only 2>/dev/null
   } | sort -u | grep -v '^$' || true
 }
 
@@ -31,9 +31,9 @@ is_violation() {
     docs/*|*.md) return 1 ;;   # docs are always allowed
   esac
   case "$LAYER" in
-    frontend) echo "$f" | grep -Eq '\.(cs|sql)$|/[Mm]igrations/' && return 0 ;;
-    backend)  echo "$f" | grep -Eq '\.(html|scss|css|vue)$|\.component\.ts$|/[Mm]igrations/' && return 0 ;;
-    db)       echo "$f" | grep -Eqv '/[Mm]igrations/|\.sql$' && return 0 ;;
+    frontend) grep -Eq '\.(cs|sql)$|/[Mm]igrations/' <<< "$f" && return 0 ;;
+    backend)  grep -Eq '\.(html|scss|css|vue)$|\.component\.ts$|/[Mm]igrations/' <<< "$f" && return 0 ;;
+    db)       grep -Eqv '/[Mm]igrations/|\.sql$' <<< "$f" && return 0 ;;
     security) return 1 ;;       # security touches cross-cutting files by design
     *) echo "Unknown layer: $LAYER" >&2; exit 2 ;;
   esac

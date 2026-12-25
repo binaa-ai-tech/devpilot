@@ -39,8 +39,9 @@ dotnet new xunit -n Shop.Api.Tests -o tests/Shop.Api.Tests >/dev/null
 SLN=$(ls Shop.sln* | head -1)
 dotnet sln "$SLN" add api/Shop.Api.csproj tests/Shop.Api.Tests/Shop.Api.Tests.csproj >/dev/null
 dotnet add tests/Shop.Api.Tests reference api/Shop.Api.csproj >/dev/null
-dotnet add api package Microsoft.EntityFrameworkCore.SqlServer >/dev/null
-dotnet add api package Microsoft.EntityFrameworkCore.Design >/dev/null
+# EF Core follows the target framework: without a version NuGet takes the newest (11 needs net11.0).
+dotnet add api package Microsoft.EntityFrameworkCore.SqlServer --version "10.0.*" >/dev/null
+dotnet add api package Microsoft.EntityFrameworkCore.Design --version "10.0.*" >/dev/null
 cat > api/ShopDbContext.cs <<'CS'
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
@@ -79,7 +80,7 @@ npx -y "@angular/cli@${NG_VERSION:-21}" new web --defaults --skip-git --skip-ins
 (cd web && { npm install --no-audit --no-fund --loglevel=error >/dev/null 2>&1 \
   || { echo "legacy-peer-deps=true" > .npmrc && npm install --no-audit --no-fund --loglevel=error >/dev/null; }; })
 sed -i.bak '0,/"version": "[^"]*"/s//"version": "1.0.0"/' web/package.json && rm -f web/package.json.bak
-[ -f web/angular.json ] && ok "Angular workspace ($(cd web && npx ng version 2>/dev/null | grep -m1 -oE 'Angular( CLI)?: [0-9.]+' || echo ng))" || no "Angular workspace"
+[ -f web/angular.json ] && ok "Angular workspace ($(cd web && npx ng version 2>/dev/null | grep -oE 'Angular( CLI)?: [0-9.]+' | sed -n 1p))" || no "Angular workspace"
 
 git add -A && git commit -qm "chore: sample app"
 
@@ -103,7 +104,7 @@ grep -qi "CREATE TABLE" out/db/migrations.sql 2>/dev/null && ok "out/db/migratio
 grep -q "_Init" out/db/migrations.txt 2>/dev/null && ok "out/db/migrations.txt lists Init" || no "out/db/migrations.txt"
 [ -s out/db/rollback.sql ] && ok "out/db/rollback.sql generated" || no "out/db/rollback.sql"
 [ "$(cat out/VERSION 2>/dev/null)" = "1.0.0" ] && ok "artifact stamped v1.0.0" || no "out/VERSION"
-grep -q "1.0.0" out/api/Shop.Api.dll 2>/dev/null || strings out/api/Shop.Api.dll 2>/dev/null | grep -q "1\.0\.0" && ok "assembly carries the version" || echo "  ℹ️  assembly version not checked"
+grep -q "1.0.0" out/api/Shop.Api.dll 2>/dev/null || grep -q "1\.0\.0" <<< "$(strings out/api/Shop.Api.dll 2>/dev/null)" && ok "assembly carries the version" || echo "  ℹ️  assembly version not checked"
 
 step "4. test suites through run-tests.sh"
 if bash scripts/run-tests.sh dotnet; then ok "run-tests.sh dotnet"; else no "run-tests.sh dotnet"; fi

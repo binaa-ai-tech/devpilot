@@ -7,13 +7,16 @@ description: >-
   egm-brainstorm (or user notes). This is the second step in the Elephant-Goldfish (EGM)
   feature flow. Use when you are ready to write a design doc after aligning on
   requirements + solution.
+metadata:
+  logo: assets/icon.svg
 ---
 
-> **DevPilot:** vendored from google/elephant-goldfish-model@b7d9e27 (Apache-2.0). Read `.devpilot/egm/DEVPILOT.md` first — it overrides `docs/claude.md` where they differ. EGM root: `.devpilot/egm`.
+> **DevPilot:** vendored from google/elephant-goldfish-model@95a088f (Apache-2.0). Read `.devpilot/egm/DEVPILOT.md` first — it overrides `docs/claude.md` where they differ. EGM root: `.devpilot/egm`.
 
 # Design Drafting (Document Construction)
 
-When running in Codex or ChatGPT Work, first read [Codex integration](../../docs/codex.md).
+In Codex or ChatGPT, apply [Codex integration](../../docs/codex.md) preflight
+before each phase. Stop and report if unreadable.
 In Claude Code or Cowork, read `.devpilot/egm/docs/claude.md` first.
 
 This skill guides the user through drafting a technical design document based on
@@ -305,8 +308,10 @@ strictly:
         `"Please specify the custom target directory path where you would like
         to save the design document."` and yield active execution.
 
-3.  **Update Sitemap**: If `<DESIGN_DIR>/SITEMAP.md` exists, register the new
-    design in it (Link, Date, Author, Components, Description).
+3.  **Update Design Index**: If `<DESIGN_DIR>/SITEMAP.md` exists, register the
+    new design in it (Link, Date, Author, Components, Description).
+    Otherwise, if `<DESIGN_DIR>/README.md` exists, register the new design
+    there instead.
 
 4.  **Write doc**: Once finalized, write the contents of `design_draft.md` to
     the designated destination file at `<DESIGN_DIR>/<FEATURE>.md` using your

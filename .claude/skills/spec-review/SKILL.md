@@ -18,7 +18,8 @@ Whatever they can't understand from the page, the implementing agent won't get r
 | `always` | every Story (Bugs: only when the fix changes a contract or data shape) |
 | `off` | none — the DoR "spec reviewed" item is skipped |
 
-S Stories and ordinary Bugs skip it under `auto`: the review costs more than the risk.
+S Stories and ordinary Bugs skip it under `auto`: the review costs more than the risk. A person who wants a
+second opinion on a small change runs `/dp-spec lite "<change>"`.
 
 ## Run it autonomously (inside `/dp-plan`, `/dp-deliver`)
 1. **Target** — `docs/requirements/<SLUG>.md`. **Goldfish context** — `docs/domain-models/<SLUG>.md`
@@ -26,9 +27,10 @@ S Stories and ordinary Bugs skip it under `auto`: the review costs more than the
    chat history, no brief that restates the spec.
 2. **Artifact directory** — `docs/specs/<SLUG>/` (say `EGM artifact directory: docs/specs/<SLUG>`).
 3. **Read `.devpilot/egm/skills/egm-review/SKILL.md` and follow it** with `Step: uninterrupted`.
-   A requirements doc has no implementation plan, so run **stages 5–8 without pausing** (no
-   human is present to answer EGM's "run stages 5–8?" offer, so proceed); stage 9 runs only when the doc carries a
-   `## Implementation Plan`. Result: per-stage reports + `consolidated_review_report.md`.
+   A requirements doc has no implementation plan, so run **stages 5–8 without pausing** (nobody
+   is there to answer EGM's offers, so proceed; links that leave the repository are left out and listed);
+   stage 9 runs only when the doc carries a `## Implementation Plan`. If a reviewer is `not run` after its
+   one retry, the review is incomplete: never PASS. Result: per-stage reports + `consolidated_review_report.md`.
 4. **Remediate (the Elephant fixes, the Goldfish re-checks)** — for each 🔴 Blocker and 🟡 Major:
    - **FIX** — edit the requirements doc (ACs, scope, edge cases, data/API section), or
    - **CONTEST** — the reviewer is wrong given context it was not allowed to see; write the

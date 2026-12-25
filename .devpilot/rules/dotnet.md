@@ -10,7 +10,7 @@
 - Dependency injection via the built-in container; constructor injection only.
 - Nullable reference types enabled; no `!` null-forgiving without justification.
 - Validate input with FluentValidation or data annotations at the API edge.
-- Errors as RFC 7807 ProblemDetails; `CancellationToken` passed through every async call.
+- Errors as RFC 9457 ProblemDetails; `CancellationToken` passed through every async call.
 - EF Core reads: `AsNoTracking()` + projection to DTOs; no N+1; lists paginated (`.claude/skills/efcore-sqlserver/SKILL.md`).
 - Migrations additive + reversible; ship as `dotnet ef migrations script --idempotent`, never `Migrate()` on prod startup.
 - OpenAPI spec regenerated and committed with every contract change (`.claude/skills/api-contract/SKILL.md`).

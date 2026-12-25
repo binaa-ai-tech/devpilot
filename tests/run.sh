@@ -184,7 +184,8 @@ for R in "https://dev.azure.com/acme/Shop/_git/web:azure" "git@ssh.dev.azure.com
   ( cd "$D" && git remote remove origin 2>/dev/null; git remote add origin "${R%:*}" )
   assert_eq "$(cd "$D" && bash scripts/git-host.sh)" "${R##*:}" "git host from ${R%:*}"
 done
-( cd "$D" && git remote set-url origin "https://dev.azure.com/acme/My%20Shop/_git/web" && git checkout -q -b feature/ado-345-csv )
+( cd "$D" && git remote set-url origin "https://dev.azure.com/acme/My%20Shop/_git/web" && printf '.devpilot/\nmock.log*\n*.bak\n' > .gitignore && git add -A && git commit -qm base && git branch -M develop && git checkout -q -b feature/ado-345-csv )
+settle() { ( cd "$D" && git add -A && git commit -qm cfg && git branch -f develop ); }   # config edits are the base's, not the change's
 : > "$MOCK_LOG"
 OUT=$( cd "$D" && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "[v1.3.0] CSV export (AB#345)" "body" --items "ADO-345" 2>/dev/null ); RC=$?
 assert_code "$RC" "0" "azure: PR created and auto-completed → rc 0"
@@ -193,16 +194,44 @@ L=$(cat "$MOCK_LOG")
 assert_contains "$L" '"workItemRefs":[{"id":"345"}]' "azure: PR links the work items"
 assert_contains "$L" '"mergeStrategy":"squash"' "azure: auto-complete squashes"
 assert_contains "$L" '"deleteSourceBranch":true' "azure: source branch deleted on merge"
-( cd "$D" && sed -i.bak 's/^merge_policy:.*/merge_policy: pr-only/' project.config.md; rm -f "$MOCK_LOG.merged" )
+( cd "$D" && sed -i.bak 's/^merge_policy:.*/merge_policy: pr-only/' project.config.md; rm -f "$MOCK_LOG.merged" ); settle
 ( cd "$D" && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" >/dev/null 2>&1 ); RC=$?
 assert_code "$RC" "3" "pr-only: PR opened, never merged"
+assert_contains "$(cat "$MOCK_LOG")" '00000000-0000-0000-0000-000000000000' "…and an auto-complete from before is switched off"
+( cd "$D" && sed -i.bak 's/^merge_policy:.*/merge_policy: auto/' project.config.md && rm -f "$MOCK_LOG.merged" ); settle
+( cd "$D" && echo '# weaker' >> scripts/audit.sh && git commit -qam "chore: gate" ); : > "$MOCK_LOG"
+ERR=$( cd "$D" && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" 2>&1 >/dev/null ); RC=$?
+assert_code "$RC" "3" "a PR that edits a gate script is opened, never merged"
+assert_contains "$ERR" "scripts/audit.sh" "…and says which check it edits"
+assert_eq "$(grep -c mergeStrategy "$MOCK_LOG")" "0" "…auto-complete is not armed"
+assert_contains "$(cat "$MOCK_LOG")" '00000000-0000-0000-0000-000000000000' "…and one from an earlier run is switched off"
+( cd "$D" && printf '#!/bin/sh\nexit 0\n' > scripts/rules-guard.sh && git commit -qam "chore: guard" ); : > "$MOCK_LOG"
+( cd "$D" && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" >/dev/null 2>&1 ); assert_code "$?" "3" "…also when the branch disarmed its own guard"
+( cd "$D" && git reset -q --hard HEAD~1 && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" --merge-commit >/dev/null 2>&1 ); assert_code "$?" "3" "--merge-commit skips the check for release branches only"
+( cd "$D" && git checkout -q -b hotfix/x && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" --merge-commit >/dev/null 2>&1 ); assert_code "$?" "3" "…a hotfix that edits a gate script waits for a person too"
+( cd "$D" && git checkout -q feature/ado-345-csv && git branch -qD hotfix/x && printf '#!/bin/sh\nexit 0\n' > scripts/rules-guard.sh && git commit -qam "chore: guard" && git branch -m develop away ); : > "$MOCK_LOG"
+ERR=$( cd "$D" && PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" 2>&1 >/dev/null ); assert_code "$?" "3" "no base branch in this clone → nothing is merged"
+assert_contains "$ERR" "cannot compare with develop" "…and says why"; ( cd "$D" && git branch -m away develop && git reset -q --hard HEAD~1 )
+( cd "$D" && git reset -q --hard HEAD~1 )
 # Safety: no build-validation policy → never auto-complete (CI would be skipped)
-( cd "$D" && sed -i.bak 's/^merge_policy:.*/merge_policy: auto/' project.config.md; rm -f "$MOCK_LOG.merged" )
+( cd "$D" && sed -i.bak 's/^merge_policy:.*/merge_policy: auto/' project.config.md; rm -f "$MOCK_LOG.merged" ); settle
 OUT=$( cd "$D" && MOCK_NO_POLICY=1 PATH="$MOCKBIN:$PATH" bash scripts/azdo.sh pr-complete 77 2>/dev/null ); RC=$?
 assert_code "$RC" "3" "azure: unprotected target branch → PR not auto-completed"
 assert_eq "$OUT" "unprotected" "azure: reports the missing build policy"
 OUT=$( cd "$D" && MOCK_NO_POLICY=1 AZDO_ALLOW_UNPROTECTED=1 PATH="$MOCKBIN:$PATH" bash scripts/azdo.sh pr-complete 77 2>/dev/null ); RC=$?
 assert_code "$RC" "0" "azure: AZDO_ALLOW_UNPROTECTED=1 is the explicit opt-out"
+rm -f "$MOCK_LOG.merged"; : > "$MOCK_LOG"
+OUT=$( cd "$D" && MOCK_HEAD=0123abc PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" 2>&1 ); assert_code "$?" "3" "azure: a commit pushed after the review is not merged"
+assert_contains "$OUT" "the PR is at 0123abc" "…and says so"; assert_eq "$(grep -c mergeStrategy "$MOCK_LOG")" "0" "…auto-complete is not armed either"
+assert_contains "$(cat "$MOCK_LOG")" '"autoCompleteSetBy":{"id":"00000000-0000-0000-0000-000000000000"}' "…and one that was armed before is switched off"
+rm -f "$MOCK_LOG.merged"; : > "$MOCK_LOG"
+OUT=$( cd "$D" && MOCK_HEAD_AFTER=0123abc PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" 2>&1 ); assert_code "$?" "3" "azure: a push while auto-complete waits stops it"
+assert_contains "$(cat "$MOCK_LOG")" '00000000-0000-0000-0000-000000000000' "…by switching it off"
+again() { rm -f "$MOCK_LOG.merged"; : > "$MOCK_LOG"; OUT=$( cd "$D" && env "$@" PATH="$MOCKBIN:$PATH" bash scripts/open-pr.sh develop "t" "b" 2>&1 ); }
+again MOCK_HEAD_AFTER=0123abc MOCK_NO_DISARM=1; assert_contains "$OUT" "could not be switched off" "…and when that fails, a person is told to do it"
+again MOCK_HEAD_AFTER=0123abc MOCK_ST_AFTER=completed; assert_contains "$OUT" "not at the reviewed" "azure: a merge at another commit is reported"
+again MOCK_CONFLICT=1; assert_code "$?" "1" "azure: conflicts are an error"
+assert_contains "$(cat "$MOCK_LOG")" '00000000-0000-0000-0000-000000000000' "…and the commit that solves them does not merge by itself"
 # Branch policies + environments
 : > "$MOCK_LOG"
 ( cd "$D" && PATH="$MOCKBIN:$PATH" bash scripts/azdo.sh protect develop --reviewers 1 --build 55 >/dev/null 2>&1 ); RC=$?
@@ -260,12 +289,16 @@ assert_contains "$CD" "upload-artifact" "GitHub CD builds once and uploads the a
 assert_contains "$CD" "bash scripts/deploy.sh prd out" "GitHub CD promotes the same artifact to prd"
 assert_contains "$CD" "name: prd" "prd runs in the approval-gated environment"
 assert_contains "$CD" "needs.uat.result == 'success'" "prd only after UAT on release branches"
+assert_contains "$(grep -A3 '^  uat:' <<< "$CD")" "refs/heads/hotfix/" "a hotfix goes through UAT (GitHub)"
+assert_eq "$(grep -A3 '^  prd:' <<< "$CD" | grep -c "needs.sit.result")" "0" "…and never reaches prd on SIT alone (GitHub)"
 assert_contains "$CD" "bash scripts/db-package.sh out/db" "CD ships the database package (migrations + rollback)"
 assert_contains "$CD" "workflow_dispatch" "manual run on a tag = redeploy / rollback"
 ( cd "$D" && git remote add origin https://dev.azure.com/a/P/_git/r && bash scripts/generate-ci.sh >/dev/null 2>&1 )
 AZCD="$(cat "$D/azure-pipelines-cd.yml" 2>/dev/null)"
 assert_contains "$AZCD" "stage: PRD" "Azure CD has a PRD stage"
 assert_contains "$AZCD" "environment: prd" "Azure PRD uses the approval-gated environment"
+assert_contains "$(grep -A3 'stage: UAT' <<< "$AZCD")" "refs/heads/hotfix/" "a hotfix goes through UAT (Azure)"
+assert_eq "$(grep -A3 'stage: PRD' <<< "$AZCD" | grep -c "dependencies.SIT.result")" "0" "…and never reaches prd on SIT alone (Azure)"
 assert_contains "$AZCD" "download: current" "Azure stages deploy the one published artifact"
 if python3 -c "import yaml" 2>/dev/null; then
   for F in .github/workflows/devpilot-ci.yml .github/workflows/devpilot-cd.yml azure-pipelines.yml azure-pipelines-cd.yml; do
@@ -302,16 +335,16 @@ unset FAKE_LOG; rm -rf "$D" "$FK"
 
 echo "== usage-hook.sh + metrics (cost per delivery) =="
 D=$(sandbox); TR="$D/t.jsonl"; mkdir -p "$D/t/subagents"
-for _ in 1 2 3; do echo '{"type":"assistant","message":{"id":"m1","model":"claude-sonnet-5-5","usage":{"input_tokens":100,"output_tokens":1000000,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}' >> "$TR"; done
+for _ in 1 2 3; do echo '{"type":"assistant","message":{"id":"m1","model":"claude-sonnet-5-6","usage":{"input_tokens":100,"output_tokens":1000000,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}' >> "$TR"; done
 echo '{"type":"user","message":{"content":"hi"}}' >> "$TR"
 echo '{"type":"assistant","message":{"id":"s1","model":"claude-haiku-5-5","usage":{"input_tokens":5,"output_tokens":7}}}' > "$D/t/subagents/agent-1.jsonl"
 ( cd "$D" && git commit -q --allow-empty -m base && git checkout -q -b feature/ado-345-csv \
   && printf '{"session_id":"s-1","transcript_path":"%s","hook_event_name":"SessionEnd","cwd":"%s"}' "$TR" "$D" | bash scripts/usage-hook.sh )
 U="$D/.devpilot/logs/usage/s-1.json"
 assert_eq "$(jq -r .key "$U" 2>/dev/null)" "ADO-345" "usage attributed to the branch's work item"
-assert_eq "$(jq -r '.models[] | select(.model=="claude-sonnet-5-5") | .output' "$U" 2>/dev/null)" "1000000" "a message repeated in the transcript is counted once"
+assert_eq "$(jq -r '.models[] | select(.model=="claude-sonnet-5-6") | .output' "$U" 2>/dev/null)" "1000000" "a message repeated in the transcript is counted once"
 assert_eq "$(jq -r '.models[] | select(.model|startswith("claude-haiku")) | .output' "$U" 2>/dev/null)" "7" "subagent usage included"
-printf 'pricing:\n  claude-sonnet-5-5: "3/15"\n' >> "$D/project.config.md"
+printf 'pricing:\n  claude-sonnet-5-6: "3/15"\n' >> "$D/project.config.md"
 assert_contains "$(cd "$D" && bash scripts/metrics.sh usage)" '$15.00' "metrics prices output tokens per model"
 assert_contains "$(cat "$REPO/.claude/settings.json")" "usage-hook.sh" "usage hook registered (Stop + SessionEnd)"
 rm -rf "$D"
@@ -365,8 +398,38 @@ assert_eq "$(git -C "$W/origin.git" branch --list 'release/*' | wc -l | tr -d ' 
   && echo hot > h.txt && echo 1.5.1 > VERSION && git add -A && git commit -qm "fix: login" ) >/dev/null 2>&1
 RC=$(cd "$W/app" && PATH="$FG:$PATH" bash scripts/git-flow.sh hotfix-finish 1.5.1 >/dev/null 2>&1; echo $?)
 assert_code "$RC" "0" "hotfix-finish goes through PRs too"
-assert_eq "$(git -C "$W/origin.git" rev-parse "v1.5.1^{commit}")" "$(git -C "$W/origin.git" rev-parse main)" "hotfix tagged on main"
+assert_eq "$(git -C "$W/origin.git" log -1 --format=%s "v1.5.1^{commit}")" "fix: login" "hotfix tagged at its own tip, the commit that was deployed"
+git -C "$W/origin.git" merge-base --is-ancestor v1.5.1 main; assert_code "$?" "0" "…and main contains it"
 assert_contains "$(git -C "$W/origin.git" log -1 --format=%s develop)" "hotfix/msk-9-login-fix" "hotfix merged back into develop"
+# A hotfix ships what is live plus the fix: it starts at the deployed tag even when main is ahead of it.
+( cd "$W/app" && git checkout -q main && git pull -q origin main && echo unreleased > notlive.txt && git add -A \
+  && git commit -qm "feat: merged, not deployed" && git push -q origin main ) >/dev/null 2>&1
+( cd "$W/app" && bash scripts/git-flow.sh hotfix-start MSK-10 second >/dev/null 2>&1 )
+assert_eq "$(git -C "$W/app" rev-parse HEAD)" "$(git -C "$W/app" rev-parse 'v1.5.1^{commit}')" "hotfix-start branches from the newest tag, not from main"
+[ ! -e "$W/app/notlive.txt" ] && ok "…so work that is not in production stays out of the hotfix" || no "…so work that is not in production stays out of the hotfix"
+( cd "$W/app" && bash scripts/git-flow.sh hotfix-start MSK-11 rolled-back v1.5.0 >/dev/null 2>&1 )
+assert_eq "$(git -C "$W/app" rev-parse HEAD)" "$(git -C "$W/app" rev-parse 'v1.5.0^{commit}')" "hotfix-start takes the live tag after a rollback"
+( cd "$W/app" && bash scripts/git-flow.sh hotfix-start MSK-12 typo v9.9.9 >/dev/null 2>&1 ); assert_code "$?" "1" "hotfix-start refuses a tag that does not exist"
+assert_contains "$(git -C "$W/app" branch --show-current)" "msk-11" "…and stays on the current branch"
+# after a rollback main still holds the release that was pulled: the hotfix tag must not
+( cd "$W/app" && echo hot2 > h2.txt && git add -A && git commit -qm "fix: rolled-back" ) >/dev/null 2>&1
+( cd "$W/app" && git push -q origin HEAD:refs/heads/feature/late && git checkout -q -b feature/late && echo l > late.txt && git add -A && git commit -qm late && git push -q origin feature/late && git reset -q --hard HEAD~1 \
+  && PATH="$FG:$PATH" bash scripts/open-pr.sh develop "t" "b" >/dev/null 2>"$W/err" ); assert_code "$?" "3" "github: a commit pushed after the review is not merged"
+assert_contains "$(cat "$W/err")" "this checkout is at" "…and says why"; [ -s "$W/gh/disarmed" ] && ok "…a waiting auto-merge is switched off" || no "…a waiting auto-merge is switched off"
+( cd "$W/app" && rm -f "$W/gh/disarmed" && git checkout -q -b feature/gate origin/develop && echo '# weaker' >> scripts/audit.sh && git commit -qam "chore: gate" && PATH="$FG:$PATH" bash scripts/open-pr.sh develop "t" "b" >/dev/null 2>&1 ); assert_code "$?" "3" "github: a PR that edits a gate waits for a person"
+[ -s "$W/gh/disarmed" ] && ok "…and an auto-merge from an earlier run is switched off" || no "…and an auto-merge from an earlier run is switched off"
+NOGH=$(mktemp -d); printf '#!/bin/sh\nexit 1\n' > "$NOGH/gh"; chmod +x "$NOGH/gh"
+OUT=$( cd "$W/app" && PATH="$NOGH:$PATH" bash scripts/open-pr.sh develop "t" "b" 2>&1 ); assert_contains "$OUT" "do NOT merge it" "github without gh: a held PR is never offered for merging"
+assert_eq "$(grep -c 'merge_method' <<< "$OUT")" "0" "…and no second message says otherwise"; rm -rf "$NOGH"
+( cd "$W/app" && git checkout -q feature/late && git branch -qD feature/gate )
+( cd "$W/app" && FAKE_GH_STUCK=1 PATH="$FG:$PATH" bash scripts/open-pr.sh develop "t" "b" >/dev/null 2>"$W/err" ); assert_contains "$(cat "$W/err")" "may still be on" "…and when it stays on, a person is told to do it"
+assert_eq "$(git -C "$W/origin.git" ls-tree --name-only develop | grep -c late)" "0" "…develop does not have it"
+( cd "$W/app" && git checkout -q hotfix/msk-11-rolled-back && git branch -qD feature/late )
+( cd "$W/app" && FAKE_GH_BLOCK=1 PATH="$FG:$PATH" bash scripts/git-flow.sh hotfix-finish 1.6.1 >/dev/null 2>&1 ); assert_code "$?" "3" "hotfix-finish waits for the PR into main"
+assert_eq "$(git -C "$W/origin.git" ls-tree --name-only v1.6.1 | grep -cE '^(notlive|h)\.txt$')" "0" "a hotfix tag holds the live tag plus the fix, nothing else from main"
+( cd "$W/app" && bash scripts/git-flow.sh hotfix-start MSK-13 next >/dev/null 2>&1 ); assert_code "$?" "1" "a newest tag that is not in main → hotfix-start asks which one is live"
+( cd "$W/app" && bash scripts/git-flow.sh hotfix-start MSK-13 next v1.6.1 >/dev/null 2>&1 )
+assert_eq "$(git -C "$W/app" rev-parse HEAD)" "$(git -C "$W/app" rev-parse 'v1.6.1^{commit}')" "…and starts from the tag it is given"
 unset FAKE_GH_DIR; rm -rf "$W" "$FG"
 
 echo "== deploy templates (fake az / sqlcmd / kubectl / docker / ssh) =="
@@ -384,7 +447,7 @@ exit 0
 EOF
   chmod +x "$FK/$T"
 done
-D=$(sandbox); mkdir -p "$D/.devpilot"; cp -r "$REPO/.devpilot/templates" "$D/.devpilot/"
+D=$(sandbox); mkdir -p "$D/.devpilot"; cp -R "$REPO/.devpilot/templates" "$D/.devpilot/"
 mkdir -p "$D/out/api" "$D/out/web/web/browser" "$D/out/db"
 echo 2.0.0 > "$D/out/VERSION"; echo '{}' > "$D/out/api/Shop.Api.runtimeconfig.json"
 echo '<html>' > "$D/out/web/web/browser/index.html"; echo 'SELECT 1' > "$D/out/db/migrations.sql"
@@ -561,6 +624,46 @@ assert_code "$RC" "1" "TEST_GUARD_EXEMPT points the guard at another list"
 assert_contains "$OUT" "missing: 2" "the override list replaces the default one"
 ( cd "$D" && bash "$REPO/install.sh" --update >/dev/null 2>&1; [ -f scripts/test-guard.exempt ] ) && ok "install.sh --update keeps scripts/test-guard.exempt" || no "install.sh --update keeps scripts/test-guard.exempt"
 rm -rf "$D"
+# Coverage means a real test of THIS file, not a name that happens to contain it.
+D=$(sandbox)
+( cd "$D" && git checkout -qb develop && mkdir -p src api tests && printf 'import { ReorderList } from "./reorder-list";\nit("moves an order", () => {});\n' > src/reorder-list.spec.ts \
+  && echo base > base.txt && git add -A && git commit -qm base && git checkout -qb feature/y \
+  && printf 'export class Order {}\n' > src/order.ts && git add -A && git commit -qm "feat: order" )
+guard() { ( cd "$D" && STRICT=1 bash scripts/test-guard.sh >/dev/null 2>&1 ); echo $?; }
+assert_eq "$(guard)" "1" "reorder-list.spec.ts does not cover order.ts"
+( cd "$D" && : > src/order.spec.ts ); assert_eq "$(guard)" "1" "an empty order.spec.ts does not cover order.ts"
+( cd "$D" && printf 'describe("order", () => { it("adds", () => {}) })\n' > src/order.spec.ts ); assert_eq "$(guard)" "0" "order.spec.ts with a test covers order.ts"
+( cd "$D" && rm src/order.spec.ts && printf 'import { Order } from "@app/orders";\nit("adds", () => {});\n' > src/checkout.spec.ts ); assert_eq "$(guard)" "0" "a spec that imports the class covers it"
+( cd "$D" && rm src/checkout.spec.ts && printf 'import {\n  Order,\n  Line\n} from "@app/orders";\nit("adds", () => {});\n' > src/checkout.spec.ts ); assert_eq "$(guard)" "0" "a multi-line import counts"
+( cd "$D" && printf 'def test_order():\n    pass\n' > tests/test_order.py && rm src/checkout.spec.ts ); assert_eq "$(guard)" "1" "a Python test does not cover a TypeScript file"
+( cd "$D" && printf 'export class Order {}\n' > src/order.spec.ts ); assert_eq "$(guard)" "1" "a spec file with no test in it does not count"
+( cd "$D" && printf 'it("a", () => {});\n' > src/order.spec.ts && printf 'public class Rate {}\n' > api/Rate.cs && printf '// Rate is tested later\n[Fact] void X() { Separate(); }\n' > tests/SeparateTests.cs ); assert_eq "$(guard)" "1" "an untracked source file is checked, a comment is not a test"
+( cd "$D" && printf '[Fact] void X() { new Rate(); }\n' > tests/PricingTests.cs ); assert_eq "$(guard)" "0" "a .NET test that uses the class covers it"
+( cd "$D" && printf 'def rate(): pass\n' > api/fx.py ); assert_eq "$(guard)" "1" "fx.py without a test is reported"
+( cd "$D" && printf 'from api.fx import rate\ndef test_rate():\n    rate()\n' > tests/test_rates.py ); assert_eq "$(guard)" "0" "a pytest module that imports it covers it"
+# real use, not a look-alike
+( cd "$D" && git add -A && git commit -qm "feat: rates" && git branch -f develop && mkdir -p src/kinds src/users src/orders app/orders app/users && printf 'export const k = 1;\n' > src/kinds/parcel.ts && printf 'it("k", () => { expect(kind).toBe("parcel"); });\n' > src/kind.spec.ts )
+assert_eq "$(guard)" "1" "a string that equals the file name is not an import"
+( cd "$D" && printf 'import { k } from "./kinds/parcel";\nit("k", () => { expect(k).toBe(1); });\n' > src/kind.spec.ts ); assert_eq "$(guard)" "0" "an import from the right folder is"
+( cd "$D" && echo 'export const a = 1;' > src/users/utils.ts && printf 'import { a } from "./utils";\nit("a", () => {});\n' > src/users/utils.spec.ts && git add -A && git commit -qm u && git branch -f develop && echo 'export const b = 1;' > src/orders/utils.ts )
+assert_eq "$(guard)" "1" "users/utils.spec.ts does not cover orders/utils.ts"
+( cd "$D" && printf 'import { b } from "@app/orders/utils";\nit("b", () => {});\n' > src/b.spec.ts ); assert_eq "$(guard)" "0" "an alias import with the folder covers it"
+( cd "$D" && printf 'import { b } from "@users/utils";\nit("b", () => {});\n' > src/b.spec.ts ); assert_eq "$(guard)" "1" "an alias import that could mean the other utils.ts does not"
+( cd "$D" && rm src/orders/utils.ts && mkdir -p libs/shop/src/lib && echo 'export const r = 1;' > libs/shop/src/lib/router.ts && printf '{"dependencies": {"@angular/router": "^22.0.0"}}\n' > package.json && printf 'import { R } from "@angular/router";\nit("b", () => {});\n' > src/b.spec.ts ); assert_eq "$(guard)" "1" "importing @angular/router does not cover our router.ts"
+( cd "$D" && printf 'import { r } from "@acme/shop/router";\nit("b", () => {});\n' > src/b.spec.ts ); assert_eq "$(guard)" "0" "an alias import of a file name that exists once covers it"
+( cd "$D" && rm -rf libs )
+( cd "$D" && echo 'def f(): pass' > app/users/service.py && printf 'from app.users.service import f\ndef test_f():\n    f()\n' > tests/test_users.py && git add -A && git commit -qm u && git branch -f develop && echo 'def g(): pass' > app/orders/service.py )
+assert_eq "$(guard)" "1" "a test of app.users.service does not cover app/orders/service.py"
+( cd "$D" && printf 'from app.orders import (\n    service,\n)\ndef test_g():\n    service.g()\n' > tests/test_o.py ); assert_eq "$(guard)" "0" "a multi-line Python import counts"
+( cd "$D" && git add -A && git commit -qm o && git branch -f develop && echo 'export const p = 1;' > src/pay.ts && echo 'describe("pay", () => {});' > src/pay.spec.ts ); assert_eq "$(guard)" "1" "an empty describe is not a test"
+( cd "$D" && echo 'it.skip("pay", () => {});' > src/pay.spec.ts ); assert_eq "$(guard)" "1" "a skipped test is not a test"
+( cd "$D" && git add -A ); assert_eq "$(guard)" "1" "a staged file is checked too"
+( cd "$D" && git rm -qf src/pay.ts src/pay.spec.ts && echo 'export const c = 1;' > src/café.ts ); assert_eq "$(guard)" "1" "a file name with an accent is checked"
+( cd "$D" && rm src/café.ts && STRICT=1 bash scripts/test-guard.sh nosuch >/dev/null 2>&1 ); assert_code "$?" "2" "STRICT without a base to compare with is not a pass"
+# a stale local base must not hide the change: origin/<base> wins
+( cd "$D" && git update-ref refs/remotes/origin/develop develop && git add -A && git commit --allow-empty -qm "feat: all" && printf 'export class Late {}\n' > src/late.ts && git add -A && git commit -qm "feat: late" && git branch -f develop HEAD )
+assert_eq "$(guard)" "1" "test-guard compares with origin/<base>, not a moved local base"
+rm -rf "$D"
 
 # --update only refreshes an existing install, and never runs inside DevPilot's own repo
 P=$(mktemp -d); mkdir -p "$P/real-project"
@@ -627,6 +730,12 @@ assert_contains "$(cat "$REPO/scripts/update-org.sh")" "update-skipped.txt" "upd
   && bash "$REPO/install.sh" --update >/dev/null 2>&1 )
 assert_eq "$(jq -r '.permissions.allow | map(select(. == "Bash(git merge *)" or . == "Bash(git tag *)")) | length' "$D/.claude/settings.json")" "0" "--update never allows a rule the team put under ask or deny"
 assert_eq "$(jq -r '.permissions.ask | index("Bash(git merge *)") != null' "$D/.claude/settings.json")" "true" "the team's ask rule stays"
+# An older install gets the hook fixes; a hook the team wrote stays as it is.
+( cd "$D" && jq '.hooks.PreToolUse = [{matcher:"Edit|Write|MultiEdit",hooks:[{type:"command",command:"bash scripts/scope-hook.sh"},{type:"command",command:"./our-hook.sh"}]}] | .permissions.deny = []' .claude/settings.json > s && mv s .claude/settings.json && bash "$REPO/install.sh" --update >/dev/null 2>&1 )
+assert_eq "$(jq -r '.hooks.PreToolUse[0].matcher' "$D/.claude/settings.json")" "Edit|Write|NotebookEdit|Bash" "--update moves the old scope hook to the new matcher"
+assert_eq "$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$D/.claude/settings.json")" 'bash "$CLAUDE_PROJECT_DIR"/scripts/scope-hook.sh' "--update runs DevPilot hooks from the project root"
+assert_eq "$(jq -r '.hooks.PreToolUse[0].hooks[1].command' "$D/.claude/settings.json")" "./our-hook.sh" "--update leaves the team's own hook alone"
+assert_eq "$(jq -r '.permissions.deny | index("Read(./.devpilot/config.sh)") != null' "$D/.claude/settings.json")" "true" "--update adds the deny rules"
 ( cd "$D" && echo '.claude/settings.json' > .devpilot/keep-local && jq '.permissions.allow = ["Bash(ls)"]' .claude/settings.json > s && mv s .claude/settings.json && bash "$REPO/install.sh" --update >/dev/null 2>&1 )
 assert_eq "$(jq -c '.permissions.allow' "$D/.claude/settings.json")" '["Bash(ls)"]' ".claude/settings.json in keep-local is not merged"
 rm -rf "$D"
@@ -667,6 +776,7 @@ assert_contains "$(cat "$CI_FILE" 2>/dev/null)" "working-directory: web" "Angula
 assert_contains "$(cat "$CI_FILE" 2>/dev/null)" "dotnet test" ".NET tests in CI"
 assert_contains "$(cat "$CI_FILE" 2>/dev/null)" "test-guard.sh" "workflow runs the test guard"
 assert_contains "$(cat "$CI_FILE" 2>/dev/null)" "audit.sh" "workflow runs the dependency audit"
+assert_contains "$(cat "$CI_FILE" 2>/dev/null)" "audit.sh --install-tools" "CI installs the scanners the repo needs, whatever its main stack"
 assert_contains "$(cat "$CI_FILE" 2>/dev/null)" "name: devpilot-ci" "check is named devpilot-ci (for protection)"
 OUT=$( cd "$D" && bash scripts/generate-ci.sh 2>/dev/null ); RC=$?
 assert_code "$RC" "0" "second run without --force exits 0"
@@ -700,19 +810,19 @@ cp "$D/project.config.md" "$D/project.config.md.orig"
 cat >> "$D/project.config.md" <<'EOF'
 coding_models:
   claude:
-    power:    "claude-opus-5-5"
+    power:    "claude-opus-5-6"
     standard: "claude-sonnet-5"
     lite:     "claude-haiku-4-5-20251001"
 models:
   ba:
     tier1: claude-haiku-4-5-20251001
   team_lead:
-    tier1: claude-sonnet-5-5
+    tier1: claude-sonnet-5-6
 EOF
 OUT=$( cd "$D" && bash scripts/doctor.sh 2>&1 )
-assert_contains "$OUT" "retired model id(s) still configured: claude-haiku-4-5-20251001 claude-sonnet-5 " "doctor flags retired model ids pinned in the config"
+assert_contains "$OUT" "retired model id(s) still configured: claude-haiku-4-5-20251001 —" "doctor flags retired model ids, and only those (claude-sonnet-5 still runs)"
 assert_contains "$OUT" "/dp-setup models" "the retired-model warning says how to fix it"
-sed -i.bak -e 's/"claude-sonnet-5"/"claude-sonnet-5-5"/' -e 's/claude-haiku-4-5-20251001/claude-haiku-5-5/g' "$D/project.config.md" && rm -f "$D/project.config.md.bak"
+sed -i.bak -e 's/"claude-sonnet-5"/"claude-sonnet-5-6"/' -e 's/claude-haiku-4-5-20251001/claude-haiku-5-5/g' "$D/project.config.md" && rm -f "$D/project.config.md.bak"
 OUT=$( cd "$D" && bash scripts/doctor.sh 2>&1 )
 assert_eq "$(printf '%s\n' "$OUT" | grep -c 'still configured')" "0" "doctor is quiet on current model ids"
 assert_contains "$OUT" "no retired model ids configured" "doctor confirms the model ids are current"
@@ -720,6 +830,70 @@ mv "$D/project.config.md.orig" "$D/project.config.md"
 ( cd "$D" && bash scripts/status.sh >/dev/null 2>&1 ); assert_code "$?" "0" "status runs"
 ( cd "$D" && bash scripts/metrics.sh >/dev/null 2>&1 ); assert_code "$?" "0" "metrics runs"
 ( cd "$D" && bash scripts/audit.sh >/dev/null 2>&1 ); assert_code "$?" "0" "audit runs (no manifest)"
+# audit.sh never calls an unscanned project clean (fake npm / dotnet / pip-audit)
+A=$(sandbox); F=$(mktemp -d)
+printf '#!/bin/sh\npwd >> "%s/npm.dirs"\necho "$@" >> "%s/npm.args"\necho "${NPM_OUT-found 0 vulnerabilities}"\nexit "${NPM_RC:-0}"\n' "$F" "$F" > "$F/npm"
+printf '#!/bin/sh\n[ -n "$DOTNET_OUT" ] && cat "$DOTNET_OUT"\nexit "${DOTNET_RC:-0}"\n' > "$F/dotnet"
+printf '#!/bin/sh\necho "$@" >> "%s/pip.args"\n[ -n "$PIP_OUT" ] && echo "$PIP_OUT"\nexit "${PIP_RC:-0}"\n' "$F" > "$F/pip-audit"
+chmod +x "$F"/*
+audit() { ( cd "$A" && PATH="$F:$PATH" STRICT=1 bash scripts/audit.sh 2>&1 ); }
+mkdir -p "$A/web" && echo '{"dependencies":{"x":"1"}}' > "$A/web/package.json"
+OUT=$(audit); assert_code "$?" "2" "audit: a package.json without a lockfile is not verified (rc 2)"
+assert_contains "$OUT" "web/package.json" "audit names the unverified manifest"
+echo '{}' > "$A/web/package-lock.json"
+OUT=$(audit); assert_code "$?" "0" "audit: a clean npm project in web/ passes"
+assert_contains "$(cat "$F/npm.dirs")" "/web" "audit scans the npm project in a subfolder"
+assert_contains "$(cat "$F/npm.args")" "--offline=false" "an .npmrc with offline=true cannot switch the audit off"
+NPM_OUT="" audit >/dev/null; assert_code "$?" "2" "audit: npm that says nothing is not a clean result"
+mkdir -p "$A/web/tools/x" && echo '{"dependencies":{"y":"1"}}' > "$A/web/tools/x/package.json"
+OUT=$(audit); assert_code "$?" "2" "audit: a package.json the lockfile above does not list is not verified"
+assert_contains "$OUT" "web/tools/x/package.json" "…and is named"
+printf '{"packages": {\n    "tools/x": {\n    }\n}}\n' > "$A/web/package-lock.json"
+audit >/dev/null; assert_code "$?" "0" "audit: a workspace listed in the lockfile is covered"
+mkdir -p "$A/a/b/c/d/e" && echo '{"dependencies":{"y":"1"}}' > "$A/a/b/c/d/e/package.json"
+printf 'a/b/\n' > "$A/.gitignore"; audit >/dev/null; assert_code "$?" "0" "audit: a gitignored folder (a virtualenv) is not the project"; rm "$A/.gitignore"
+audit >/dev/null; assert_code "$?" "2" "audit: a manifest deep in the tree is found"; rm -rf "$A/a"
+mkdir -p "$A/web/projects/ui" && echo '{}' > "$A/web/projects/ui/ng-package.json" && printf '{\n  "name": "ui",\n  "peerDependencies": {"@angular/core": "^22"},\n  "dependencies": {\n    "tslib": "^2.3.0"\n  }\n}\n' > "$A/web/projects/ui/package.json"
+printf '{"packages": {\n    "tools/x": {\n    },\n    "node_modules/tslib": {\n    }\n}}\n' > "$A/web/package-lock.json"
+audit >/dev/null; assert_code "$?" "0" "audit: an Angular library is covered by the workspace lockfile"
+sed 's/tslib/other/' "$A/web/projects/ui/package.json" > "$A/t" && mv "$A/t" "$A/web/projects/ui/package.json"
+audit >/dev/null; assert_code "$?" "2" "…but not when it brings a dependency the lockfile does not have"
+printf '#!/bin/sh\necho "3 high severity vulnerabilities"\nexit 1\n' > "$F/npm"
+audit >/dev/null; assert_code "$?" "1" "audit: npm vulnerabilities in web/ fail STRICT"
+printf '#!/bin/sh\necho "npm error audit endpoint returned an error"\nexit 1\n' > "$F/npm"
+audit >/dev/null; assert_code "$?" "2" "audit: npm audit that could not run is not verified"
+rm -rf "$A/web"; mkdir -p "$A/api" && echo '<Project/>' > "$A/api/Api.csproj"
+DOTNET_RC=1 audit >/dev/null; assert_code "$?" "2" "audit: a failed dotnet scan is not clean"
+{ echo 'Project `Api` has the following vulnerable packages'; i=0; while [ $i -lt 6000 ]; do echo "   > Pkg$i  1.0.0  1.0.0  High  https://example.test/$i"; i=$((i+1)); done; } > "$F/long.txt"
+DOTNET_OUT="$F/long.txt" audit >/dev/null; assert_code "$?" "1" "audit: a very long vulnerable .NET report is caught"
+echo 'The given project `Api` has no vulnerable packages given the current sources.' > "$F/ok.txt"
+DOTNET_OUT="$F/ok.txt" audit >/dev/null; assert_code "$?" "0" "audit: a clean .NET report passes"
+printf '#!/bin/sh\necho "$@" >> "%s/dotnet.args"\ncat "$DOTNET_OUT"\n' "$F" > "$F/dotnet"
+mkdir -p "$A/worker" && echo '<Project/>' > "$A/worker/Worker.csproj" && printf 'Project("{X}") = "Api", "api\\Api.csproj", "{Y}"\n' > "$A/App.sln"
+DOTNET_OUT="$F/ok.txt" audit >/dev/null
+assert_eq "$(awk '$1 == "list" {print $2}' "$F/dotnet.args" | tr '\n' ' ')" "./App.sln ./worker/Worker.csproj " "audit scans the solution and the project no solution lists"
+rm -rf "$A/api" "$A/worker" "$A/App.sln"; mkdir -p "$A/requirements" && echo 'x==1' > "$A/requirements/prod.txt"
+PIP_RC=0 audit >/dev/null; assert_contains "$(cat "$F/pip.args")" "-r ./requirements/prod.txt" "audit reads requirements/*.txt"; rm -rf "$A/requirements"
+mkdir -p "$A/a/Api" "$A/b/Api" && echo '<Project/>' | tee "$A/a/Api/Api.csproj" > "$A/b/Api/Api.csproj" && printf 'Project("{X}") = "Api", "a\\Api\\Api.csproj", "{Y}"\n' > "$A/App.sln"; : > "$F/dotnet.args"
+DOTNET_OUT="$F/ok.txt" audit >/dev/null
+assert_eq "$(awk '$1 == "list" {print $2}' "$F/dotnet.args" | tr '\n' ' ')" "./App.sln ./b/Api/Api.csproj " "audit: a project that only shares its name with one in the solution is scanned"; rm -rf "$A/a" "$A/b" "$A/App.sln"
+printf '#!/bin/sh\necho "0 vulnerabilities found"\n' > "$F/yarn"; chmod +x "$F/yarn"; mkdir -p "$A/pk/one" "$A/tools/web"; touch "$A/yarn.lock"
+printf '{\n  "workspaces": [\n    "pk/*"\n  ]\n}\n' > "$A/package.json"; echo '{"dependencies":{"l":"1"}}' | tee "$A/pk/one/package.json" > "$A/tools/web/package.json"
+OUT=$(audit); assert_contains "$OUT" "tools/web/package.json: NOT VERIFIED" "audit: a folder outside the yarn workspaces is not covered"
+assert_eq "$(grep -c 'pk/one' <<< "$OUT")" "0" "…a workspace is"
+printf '{\n  "workspaces": {"nohoist": ["**/x"], "packages": ["pk/*"]},\n  "scripts": {"workspaces": "echo"},\n  "knip": {"workspaces": {"pk/one": {}}}\n}\n' > "$A/package.json"; OUT=$(audit)
+assert_eq "$(grep -c 'pk/one' <<< "$OUT")" "0" "…also when nohoist comes before packages"
+printf '{"knip": {"workspaces": {"x": {}}}, "workspaces" : ["pk/*"]}\n' > "$A/package.json"; OUT=$(audit); assert_eq "$(grep -c 'pk/one' <<< "$OUT")" "0" "…and when another tool has a key of that name"; rm -rf "$A/pk" "$A/tools" "$A/yarn.lock" "$A/package.json"
+printf '[project]\nname = "x"\ndependencies = ["y"]\n' > "$A/pyproject.toml"; : > "$F/pip.args"
+echo 'fastapi==0.1' > "$A/requirements.txt"; audit >/dev/null
+assert_eq "$(wc -l < "$F/pip.args" | tr -d ' ')" "2" "a pyproject with its own dependencies is scanned beside a requirements.txt"
+printf '[tool.poetry]\nname = "x"\n' > "$A/pyproject.toml"; : > "$F/pip.args"; audit >/dev/null
+assert_eq "$(wc -l < "$F/pip.args" | tr -d ' ')" "1" "a Poetry project is scanned through its exported requirements.txt"; rm -f "$A/pyproject.toml"
+PIP_RC=1 PIP_OUT="Found 2 known vulnerabilities in 1 package" audit >/dev/null; assert_code "$?" "1" "audit: pip-audit findings fail STRICT"
+PIP_RC=1 PIP_OUT="no matching distribution" audit >/dev/null; assert_code "$?" "2" "audit: a failed pip-audit is not clean"
+assert_contains "$(cat "$F/pip.args")" "-r ./requirements.txt" "audit scans the project's requirements, not the machine's Python"
+( cd "$A" && PATH="$F:$PATH" PIP_RC=1 bash scripts/audit.sh >/dev/null 2>&1 ); assert_code "$?" "0" "audit: advisory mode never fails the step"
+rm -rf "$A" "$F"
 rm -rf "$D"
 
 echo "== changelog.sh =="
@@ -741,6 +915,17 @@ assert_contains "$SG" "MODEL=claude-sonnet-test" "standard tier → standard mod
 assert_contains "$( cd "$D" && bash scripts/resolve-model.sh tier lite )" "MODEL=claude-haiku-test" "tier lookup reads coding_models.claude"
 eval "$( cd "$D" && bash scripts/resolve-model.sh suggest "add a button" )"
 assert_eq "$TIER" "standard" "suggest output is eval-safe"
+tier_of() { ( cd "$D" && bash scripts/resolve-model.sh suggest "$1" ) | sed -n 's/^TIER=//p'; }
+assert_eq "$(tier_of "fix a typo in the orders page title")" "lite" "a mechanical change → lite tier"
+assert_eq "$(tier_of "rename the Save button label to Submit")" "lite" "a label change → lite tier"
+assert_eq "$(tier_of "fix the wording of the payment error")" "standard" "never lite when money is involved"
+assert_eq "$(tier_of "rename the customer column")" "standard" "never lite when the database is involved"
+assert_eq "$(tier_of "update the login label")" "standard" "never lite around sign-in"
+for T in "fix typo on the sign-in page label" "update text of the log in button" "change color of refund amount label" "fix the wording of the fee label" "rename the customer email label" "rename the session cookie label"; do
+  assert_eq "$(tier_of "$T")" "standard" "never lite: $T"
+done
+assert_eq "$(tier_of "fix the spelling of the syntax feedback tooltip")" "lite" "…but 'syntax' and 'feedback' are not tax and fee"
+assert_eq "$(tier_of "add CSV export to the orders page")" "standard" "a normal feature stays on standard"
 rm -rf "$D"
 
 echo "== process-logging policy (core-rules #11) =="
@@ -758,10 +943,10 @@ done
 echo "== model-profiles.sh =="
 MP="$REPO/scripts/model-profiles.sh"
 # claude profile → tier mapping
-assert_contains "$(bash "$MP" claude-map auto)"     "POWER=claude-opus-5-5"   "claude auto uses Opus for power"
-assert_contains "$(bash "$MP" claude-map balanced)" "POWER=claude-sonnet-5-5" "claude balanced caps power at Sonnet"
+assert_contains "$(bash "$MP" claude-map auto)"     "POWER=claude-opus-5-6"   "claude auto uses Opus for power"
+assert_contains "$(bash "$MP" claude-map balanced)" "POWER=claude-sonnet-5-6" "claude balanced caps power at Sonnet"
 assert_contains "$(bash "$MP" claude-map save)"     "STANDARD=claude-haiku-5-5" "claude save defaults standard to Haiku"
-assert_contains "$(bash "$MP" claude-map auto)"     "BA=claude-sonnet-5-5"     "claude auto runs the BA (spec author) on Sonnet"
+assert_contains "$(bash "$MP" claude-map auto)"     "BA=claude-sonnet-5-6"     "claude auto runs the BA (spec author) on Sonnet"
 assert_contains "$(bash "$MP" claude-map save)"     "BA=claude-haiku-5-5"      "claude save keeps the BA on Haiku"
 assert_code "$(bash "$MP" claude-map bogus >/dev/null 2>&1; echo $?)" "1" "claude-map rejects an unknown profile"
 # non-Claude engines are gone
@@ -787,7 +972,7 @@ assert_contains "$(grep '^model:' "$D/.claude/agents/team-ba.md")" "test-model-x
 assert_eq "$(grep -c '"test-model-x"' "$D/project.config.md")" "3" "single sets all three claude tiers"
 ( cd "$D" && bash scripts/model-profiles.sh apply claude save >/dev/null 2>&1 )   # back to a profile
 # sync-agents re-applies frontmatter from project.config.md (the --update repair path)
-( cd "$D" && sed -i.bak 's/^model: .*/model: claude-sonnet-5-5/' .claude/agents/team-lead.md && rm -f .claude/agents/team-lead.md.bak && bash scripts/model-profiles.sh sync-agents >/dev/null 2>&1 )
+( cd "$D" && sed -i.bak 's/^model: .*/model: claude-sonnet-5-6/' .claude/agents/team-lead.md && rm -f .claude/agents/team-lead.md.bak && bash scripts/model-profiles.sh sync-agents >/dev/null 2>&1 )
 assert_contains "$(grep '^model:' "$D/.claude/agents/team-lead.md")" "claude-haiku-5-5" "sync-agents restores frontmatter from config"
 # switching profile keeps a single coding_profile line
 ( cd "$D" && bash scripts/model-profiles.sh apply balanced >/dev/null 2>&1 )
@@ -919,11 +1104,12 @@ echo "== Angular + .NET skill set =="
 SK="$REPO/.claude/skills"
 # Every skill a command/agent/persona/doc names by path must exist (no dangling references).
 MISSING=""
-for ref in $(grep -rhoE '\.claude/skills/[a-z0-9-]+/SKILL\.md' "$REPO/.claude" "$REPO/.devpilot" "$REPO/scripts" "$REPO/CLAUDE.md" "$REPO/README.md" "$REPO/docs" | sort -u); do
+for ref in $(grep -rhoE --exclude-dir=logs '\.claude/skills/[a-z0-9-]+/SKILL\.md' "$REPO/.claude" "$REPO/.devpilot" "$REPO/scripts" "$REPO/CLAUDE.md" "$REPO/README.md" "$REPO/docs" | sort -u); do
   [ -f "$REPO/$ref" ] || MISSING="$MISSING $ref"
 done
 assert_eq "${MISSING:-none}" "none" "no dangling skill references"
-OLDREF=$(grep -rlE '\.devpilot/skills|[a-z-]+-(dev|testing|guard|rules|ops|heal|scan|merge|contract|sqlserver|api|design|strategy|playwright|slicing|ready|done)\.md' "$REPO/.claude" "$REPO/.devpilot" "$REPO/scripts" "$REPO/CLAUDE.md" "$REPO/docs" 2>/dev/null | grep -v '/\.devpilot/egm/' | tr '\n' ' ')
+OLDREF=$(grep -rlE --exclude-dir=logs '\.devpilot/skills|[a-z-]+-(dev|testing|guard|rules|ops|heal|scan|merge|contract|sqlserver|api|design|strategy|playwright|slicing|ready|done)\.md' "$REPO/.claude" "$REPO/.devpilot" "$REPO/scripts" "$REPO/CLAUDE.md" "$REPO/docs" 2>/dev/null | grep -vE '/\.devpilot/egm/|/agents/review-' | tr '\n' ' ')
+# (review-* agents name the rule copies in their packet: rules/security-scan.md.)
 # (README.md is exempt: its upgrade notes name the old layout on purpose.)
 assert_eq "${OLDREF:-none}" "none" "no references to the old .devpilot/skills/*.md layout"
 # Installer list == skills on disk; every skill is a valid native Claude Code skill.
@@ -950,6 +1136,10 @@ for A in "$REPO"/.claude/agents/*.md; do
       assert_contains "$FM" "omitClaudeMd: true" "$(basename "$A"): Goldfish reviewer omits CLAUDE.md"
       assert_eq "$(grep -cE '^tools:.*(Write|Edit|Bash)' <<<"$FM")" "0" "$(basename "$A"): Goldfish reviewer cannot write or run commands"
       assert_eq "$(grep -c 'CLAUDE_PLUGIN_ROOT' "$A")" "0" "$(basename "$A"): plugin paths rewritten to .devpilot/egm" ;;
+    review-*) # Goldfish code reviewers: same isolation as the spec reviewers
+      assert_contains "$FM" "omitClaudeMd: true" "$(basename "$A"): Goldfish reviewer omits CLAUDE.md"
+      assert_eq "$(grep -E '^tools:' <<<"$FM")" "tools: [Read, Grep, Glob]" "$(basename "$A"): reviewer is read-only"
+      assert_contains "$(cat "$REPO/install.sh")" "$(basename "$A")" "$(basename "$A"): shipped by the installer" ;;
     *) assert_contains "$FM" "  - core-rules" "$(basename "$A"): preloads core-rules" ;;
   esac
 done
@@ -973,7 +1163,7 @@ for p in $(grep -hoE '\.devpilot/egm/[A-Za-z0-9_./-]+\.md' "$REPO"/.claude/agent
   [ -f "$REPO/$p" ] && ok "egm path resolves: $p" || no "egm path resolves: $p"
 done
 for S in "$EGM"/skills/*/SKILL.md; do
-  assert_contains "$(sed -n '1,14p' "$S")" ".devpilot/egm/DEVPILOT.md" "$(basename "$(dirname "$S")"): points at DevPilot's integration notes"
+  assert_contains "$(sed -n '1,40p' "$S")" ".devpilot/egm/DEVPILOT.md" "$(basename "$(dirname "$S")"): points at DevPilot's integration notes"
 done
 assert_contains "$(cat "$REPO/.claude/commands/dp-plan.md")" "spec-review" "dp-plan runs the Goldfish review"
 assert_contains "$(cat "$REPO/.claude/commands/dp-deliver.md")" "BLOCKED" "dp-deliver stops on a BLOCKED spec"
@@ -981,20 +1171,96 @@ assert_contains "$(cat "$REPO/project.config.md")" "spec_review: auto" "config s
 assert_contains "$(sed -n '/^merge_policy: \$MERGE_POLICY/,/^## Versioning/p' "$REPO/install.sh")" "spec_review: auto" "installer writes spec_review"
 assert_contains "$(cat "$REPO/CLAUDE.md")" "EGM artifact directory: docs/specs" "EGM artifacts default to docs/specs"
 # sync-egm.sh is idempotent against a local EGM checkout shaped like upstream
-D=$(sandbox); U=$(mktemp -d); mkdir -p "$U/distributions/claude/.claude-plugin/agents" "$U/distributions/claude/skills/egm-review" \
-  "$U/distributions/claude/agents" "$U/distributions/claude/resources" "$U/distributions/claude/docs"
-( cd "$U/distributions/claude" && echo "Apache License" > LICENSE && echo readme > README.md && echo '{ "version": "9.9.9" }' > .claude-plugin/plugin.json \
+# — both layouts: the repo root (0.2.0+) and distributions/claude (0.1.x)
+for LAYOUT in . distributions/claude; do
+D=$(sandbox); U=$(mktemp -d); mkdir -p "$U/$LAYOUT/.claude-plugin/agents" "$U/$LAYOUT/skills/egm-review" \
+  "$U/$LAYOUT/agents" "$U/$LAYOUT/resources" "$U/$LAYOUT/docs"
+( cd "$U/$LAYOUT" && echo "Apache License" > LICENSE && echo readme > README.md && echo '{ "version": "9.9.9" }' > .claude-plugin/plugin.json \
   && printf -- '---\nname: egm-design\ntools: [Read]\nomitClaudeMd: true\n---\nRead `${CLAUDE_PLUGIN_ROOT}/agents/design_critic.md`.\n' > .claude-plugin/agents/design_critic.md \
   && echo persona > agents/design_critic.md && echo std > resources/s.md && echo doc > docs/claude.md \
   && printf -- '---\nname: egm-review\n---\nRun `/egm:egm-resolve` with egm:egm-design; read ${CLAUDE_PLUGIN_ROOT}/agents/x.md\n' > skills/egm-review/SKILL.md )
 mkdir -p "$D/.devpilot/egm" "$D/.claude/agents" && echo mine > "$D/.devpilot/egm/DEVPILOT.md"
-( cd "$D" && git init -q && bash scripts/sync-egm.sh --from "$U" >/dev/null 2>&1 && bash scripts/sync-egm.sh --from "$U" >/dev/null 2>&1 ); assert_code "$?" "0" "sync-egm.sh runs twice from a local checkout"
-assert_contains "$(cat "$D/.claude/agents/egm-design.md")" ".devpilot/egm/agents/design_critic.md" "sync rewrites adapter paths"
-assert_contains "$(cat "$D/.devpilot/egm/skills/egm-review/SKILL.md")" "/dp-spec resolve" "sync maps /egm: commands to /dp-spec"
-assert_contains "$(cat "$D/.devpilot/egm/skills/egm-review/SKILL.md")" "with egm-design;" "sync drops the plugin namespace from agent names"
-assert_eq "$(cat "$D/.devpilot/egm/DEVPILOT.md")" "mine" "sync never overwrites DevPilot's DEVPILOT.md"
-assert_eq "$(grep -c 'DEVPILOT.md' "$D/.devpilot/egm/skills/egm-review/SKILL.md")" "1" "sync adds the DevPilot note once (idempotent)"
+( cd "$D" && git init -q && bash scripts/sync-egm.sh --from "$U" >/dev/null 2>&1 && bash scripts/sync-egm.sh --from "$U" >/dev/null 2>&1 ); assert_code "$?" "0" "[$LAYOUT] sync-egm.sh runs twice from a local checkout"
+assert_contains "$(cat "$D/.claude/agents/egm-design.md")" ".devpilot/egm/agents/design_critic.md" "[$LAYOUT] sync rewrites adapter paths"
+assert_contains "$(cat "$D/.devpilot/egm/skills/egm-review/SKILL.md")" "/dp-spec resolve" "[$LAYOUT] sync maps /egm: commands to /dp-spec"
+assert_contains "$(cat "$D/.devpilot/egm/skills/egm-review/SKILL.md")" "with egm-design;" "[$LAYOUT] sync drops the plugin namespace from agent names"
+assert_eq "$(cat "$D/.devpilot/egm/DEVPILOT.md")" "mine" "[$LAYOUT] sync never overwrites DevPilot's DEVPILOT.md"
+assert_eq "$(grep -c 'DEVPILOT.md' "$D/.devpilot/egm/skills/egm-review/SKILL.md")" "1" "[$LAYOUT] sync adds the DevPilot note once (idempotent)"
 rm -rf "$D" "$U"
+done
+# An unknown layout stops before anything is deleted.
+D=$(sandbox); U=$(mktemp -d); mkdir -p "$U/somewhere-else" "$D/.devpilot/egm/skills/egm-review" && echo keep > "$D/.devpilot/egm/skills/egm-review/SKILL.md"
+( cd "$D" && bash scripts/sync-egm.sh --from "$U" >/dev/null 2>&1 ); assert_code "$?" "1" "sync refuses a checkout it does not recognise"
+assert_eq "$(cat "$D/.devpilot/egm/skills/egm-review/SKILL.md")" "keep" "…and leaves the vendored copy alone"
+rm -rf "$D" "$U"
+PIN=$(sed -n 's/^PIN="\([^"]*\)".*/\1/p' "$REPO/scripts/sync-egm.sh"); PIN_SHA=$(sed -n 's/.*PIN_SHA="\([^"]*\)".*/\1/p' "$REPO/scripts/sync-egm.sh")
+assert_contains "$(cat "$EGM/UPSTREAM")" "ref: $PIN" "the vendored EGM is the pinned release"
+assert_contains "$(cat "$EGM/UPSTREAM")" "commit: $PIN_SHA" "…at the reviewed commit"
+BROKEN=""; while IFS=: read -r f _ m; do t=${m#*(}; t=${t%)}; t=${t%%#*}; [ -e "$(dirname "$f")/$t" ] || BROKEN="$BROKEN ${f#"$EGM"/}→$t"; done <<EOF2
+$(grep -rnoE '\]\((\.\./|references/|[a-z_]+\.md)[^)]*\)' "$EGM" --include=*.md)
+EOF2
+assert_eq "${BROKEN:-none}" "none" "egm: every relative link in the vendored files resolves"
+for d in "$EGM"/skills/*/; do n=$(basename "$d"); case "$n" in egm-review-loop) continue ;; esac
+  assert_contains "$(cat "$REPO/.claude/commands/dp-spec.md")" "\`$n\`" "/dp-spec offers $n"; done
+
+echo "== skill evaluations (cases complete, buildable, and they don't give the answer away) =="
+EV="$REPO/tests/evals"
+for SK in review-checklist security-scan spec-review; do
+  J="$EV/$SK.json"
+  assert_eq "$(jq -r .skill "$J" 2>/dev/null)" "$SK" "$SK has an evaluation file"
+  assert_eq "$(jq -r '(.cases | length >= 3) and ([.cases[].verdict] | index("clean") != null)' "$J" 2>/dev/null)" "true" "$SK: 3+ cases, one of them clean"
+  assert_eq "$(jq -r '[.cases[] | select((.verdict == "findings") != ((.must_find | length) > 0))] | length' "$J" 2>/dev/null)" "0" "$SK: every case with findings says which"
+  for A in $(jq -r '.reviewers[]' "$J"); do [ -f "$REPO/.claude/agents/$A.md" ] && ok "$SK: reviewer $A exists" || no "$SK: reviewer $A exists"; done
+  for C in $(jq -r '.cases[].id' "$J"); do
+    D=$(mktemp -d); OUT=$(bash "$EV/build.sh" "$C" "$D" 2>&1); RC=$?
+    assert_code "$RC" "0" "case $C builds"
+    P=$(sed -n 's/^PACKET=//p;s/^SPEC=//p' <<< "$OUT" | head -1)
+    [ -n "$P" ] && [ -e "$P" ] && ok "case $C: the reviewer has something to read" || no "case $C: the reviewer has something to read"
+    assert_eq "$(grep -rlF -- "$C" "$D" --exclude-dir=.git 2>/dev/null | wc -l | tr -d ' ')" "0" "case $C: its name is not in what the reviewer sees"
+    rm -rf "$D"
+  done
+done
+assert_eq "$(ls "$EV/cases" | sort | tr '\n' ' ')" "$(jq -r '.cases[].id' "$EV"/*.json | sort | tr '\n' ' ')" "every case folder is listed, and every listed case exists"
+
+echo "== platform: command headers, workflow permissions, action versions =="
+for C in "$REPO"/.claude/commands/*.md; do
+  n=$(basename "$C" .md); H=$(awk 'NR==1 && $0!="---"{exit} NR>1 && $0=="---"{exit} NR>1' "$C")
+  assert_contains "$H" 'description: "' "/$n has a description header"
+  assert_contains "$H" 'argument-hint: "' "/$n shows its arguments"
+  case "$n" in
+    dp-release|dp-hotfix) assert_contains "$H" "disable-model-invocation: true" "/$n starts only when a person types it" ;;
+    *) assert_eq "$(grep -c 'disable-model-invocation' <<< "$H")" "0" "/$n can be started by the team" ;;
+  esac
+done
+assert_contains "$(cat "$REPO/.claude/commands/dp-deliver.md")" "read \`.claude/commands/dp-release.md\`" "/dp-deliver --to sit does not need to invoke /dp-release"
+D=$(sandbox); mkdir -p "$D/web" "$D/api"; printf '{}' > "$D/web/angular.json"; touch "$D/web/package.json" "$D/Shop.sln"
+printf '<Project Sdk="Microsoft.NET.Sdk.Web"/>' > "$D/api/Api.csproj"
+( cd "$D" && bash scripts/generate-ci.sh --force >/dev/null 2>&1 )
+for F in devpilot-ci devpilot-cd; do
+  assert_contains "$(grep -A1 '^permissions:' "$D/.github/workflows/$F.yml" 2>/dev/null)" "contents: read" "$F: the token is read-only"
+done
+for W in "$D"/.github/workflows/*.yml "$REPO"/.github/workflows/*.yml; do
+  assert_contains "$(cat "$W")" "permissions:" "$(basename "$W") limits its token"
+  assert_eq "$(grep -oE 'actions/[a-z-]+@v[0-9]+' "$W" | grep -vxE 'actions/(checkout@v7|setup-node@v7|setup-dotnet@v6|setup-python@v7|cache@v6|upload-artifact@v7|download-artifact@v8)' | tr '\n' ' ')" "" "$(basename "$W") uses the current action versions"
+done
+assert_contains "$(cat "$D/.github/workflows/devpilot-ci.yml")" "--logger" "VSTest: CI writes .trx results"
+echo '{ "test": { "runner": "Microsoft.Testing.Platform" } }' > "$D/global.json"
+( cd "$D" && bash scripts/generate-ci.sh --force >/dev/null 2>&1 )
+assert_eq "$(grep -c -- '--logger' "$D/.github/workflows/devpilot-ci.yml")" "0" "Microsoft.Testing.Platform: no --logger (it would fail the run)"
+rm -rf "$D"
+
+echo "== guidance: current standards, one answer per question =="
+GUIDE=$(find "$REPO/.claude" "$REPO/.devpilot" "$REPO/docs/setup-guide.md" "$REPO/README.md" "$REPO/CLAUDE.md" -name '*.md' -not -path '*/egm/*' -not -name 'egm-*')
+found() { local f; while IFS= read -r f; do grep -HnE "$1" "$f"; done <<< "$GUIDE" | sed "s#$REPO/##" | cut -d: -f1,2 | tr '\n' ' '; }
+assert_eq "$(found 'WCAG 2\.[01]')" "" "WCAG 2.2 AA is the only accessibility target named"
+assert_eq "$(found 'RFC 7807[^;]*$')" "" "ProblemDetails is RFC 9457"
+assert_eq "$(found '[Bb]ranch(es)? from `?main|hotfixes skip UAT|SIT → PRD')" "" "hotfix: every file says deployed tag + UAT check"
+assert_eq "$(found '< ?4h|4–8h')" "" "sizing: relative everywhere, never hours"
+assert_eq "$(found 'Read `.claude/skills/core-rules/SKILL.md` — ')" "" "core-rules is preloaded, no prompt loads it twice"
+for C in 2.4.11 2.5.7 2.5.8 3.2.6 3.3.7 3.3.8; do assert_contains "$(cat "$REPO/.claude/skills/accessibility/SKILL.md")" "$C" "accessibility covers WCAG 2.2 criterion $C"; done
+assert_contains "$(cat "$REPO/.claude/skills/ui-e2e-playwright/SKILL.md")" "wcag22aa" "the axe example turns the WCAG 2.2 rule on (off by default in axe)"
+assert_contains "$(cat "$REPO/.claude/skills/dotnet-testing/SKILL.md")" "Microsoft.Testing.Platform" "dotnet-testing covers both test runners"
+assert_contains "$(cat "$REPO/.claude/skills/stack-upgrade/SKILL.md")" ">=6.0 <6.1" "stack-upgrade pins TypeScript for Angular 22"
 
 echo "== Claude-only + role-based commands (v5) =="
 CMDS_EXPECTED="dp-build dp-deliver dp-hotfix dp-plan dp-pr dp-release dp-setup dp-spec dp-sprint dp-status dp-test"
@@ -1006,7 +1272,7 @@ done
 for f in .opencode AGENTS.md scripts/resolve-engine.sh scripts/run-mode.sh scripts/run-command.sh scripts/ceo.sh; do
   assert_eq "$([ -e "$REPO/$f" ] && echo present || echo gone)" "gone" "$f removed"
 done
-LEAK=$(grep -rliE 'opencode|antigravity|github-copilot' "$REPO/.claude" "$REPO/.devpilot" "$REPO/CLAUDE.md" "$REPO/project.config.md" 2>/dev/null | grep -v '/\.devpilot/egm/' | tr '\n' ' ')
+LEAK=$(grep -rliE --exclude-dir=logs 'opencode|antigravity|github-copilot' "$REPO/.claude" "$REPO/.devpilot" "$REPO/CLAUDE.md" "$REPO/project.config.md" 2>/dev/null | grep -v '/\.devpilot/egm/' | tr '\n' ' ')
 assert_eq "${LEAK:-none}" "none" "no non-Claude engine references in commands, skills, or config"
 OLD=$(grep -rlE '/ceo\b|/dp-config\b|/dp-autofix|/dp-review-fix|/dp-rollback' "$REPO/.claude" "$REPO/.devpilot" "$REPO/scripts" "$REPO/CLAUDE.md" "$REPO/docs/setup-guide.md" 2>/dev/null | tr '\n' ' ')
 assert_eq "${OLD:-none}" "none" "no retired command names outside the README upgrade table"
@@ -1054,6 +1320,14 @@ assert_contains "$SET" '"Bash(bash scripts/tracker.sh *)"' "routine DevPilot scr
 assert_contains "$SET" '"Bash(bash scripts/deploy.sh *)"' "deploy is listed"
 assert_eq "$(jq -r '.permissions.allow | map(select(test("deploy\\.sh|rollback\\.sh|update-org\\.sh|--force"))) | length' "$REPO/.claude/settings.json")" "0" "deploy / rollback / org update / force-push are never auto-allowed"
 assert_eq "$(jq -r '.permissions.ask | map(select(test("deploy\\.sh"))) | length' "$REPO/.claude/settings.json")" "2" "deploy always asks (incl. CONFIRM=1)"
+assert_eq "$(jq -r '.permissions.ask | index("Bash(bash scripts/run-tests.sh cmd *)") != null' "$REPO/.claude/settings.json")" "true" "run-tests.sh cmd (any shell command) asks"
+for R in 'Bash(git push * --force*)' 'Bash(git push * +*)' 'Bash(git push * main)' 'Bash(git push *:main*)' 'Bash(git push * develop)' 'Bash(git push * develop *)' 'Bash(git push *:develop*)' 'Bash(git push *heads/*)' 'Bash(git push * HEAD)' 'Bash(git push * -d *)'; do
+  assert_eq "$(jq -r --arg r "$R" '.permissions.ask | index($r) != null' "$REPO/.claude/settings.json")" "true" "asks first: $R"
+done
+assert_eq "$(jq -r '.permissions.allow | index("Bash(git push -u origin *)") != null' "$REPO/.claude/settings.json")" "false" "only DevPilot's own branch names are pushed without a prompt"
+assert_eq "$(jq -r '.permissions.deny | index("Read(./.devpilot/config.sh)") != null' "$REPO/.claude/settings.json")" "true" "the secrets file is never read into context"
+assert_eq "$(jq -r '[.hooks[][].hooks[] | select((.command | contains("$CLAUDE_PROJECT_DIR")) and (.timeout != null))] | length' "$REPO/.claude/settings.json")" "4" "hooks run from the project root with a timeout"
+assert_contains "$(jq -r '.hooks.PreToolUse[0].matcher' "$REPO/.claude/settings.json")" "Bash" "the rules guard also sees shell edits"
 MISSING=""
 for f in "$REPO"/scripts/*.sh; do
   n=$(basename "$f")
@@ -1083,7 +1357,7 @@ for f in "$REPO"/scripts/*.sh "$REPO"/.claude/skills/*/ "$REPO"/.devpilot/prompt
   c=$(grep -rlF "$n" "$REPO/.claude/commands" "$REPO/.claude/agents" "$REPO/.claude/skills" "$REPO/.devpilot" "$REPO/scripts" "$REPO/CLAUDE.md" "$REPO/README.md" "$REPO/docs" 2>/dev/null \
       | grep -v -e "$SELF" -e '/skills/README.md$' | head -1)
   # A hook command in settings.json or a run from install.sh also counts (permission rules don't).
-  [ -n "$c" ] || c=$( { jq -r '.. | .command? // empty' "$REPO/.claude/settings.json"; grep -v '^ *#' "$REPO/install.sh"; } | grep -F "bash scripts/$n" | head -1)
+  [ -n "$c" ] || c=$( { jq -r '.. | .command? // empty' "$REPO/.claude/settings.json"; grep -v '^ *#' "$REPO/install.sh"; } | grep -F -e "bash scripts/$n" -e "/scripts/$n" | head -1)
   [ -n "$c" ] || UNUSED="$UNUSED $n"
 done
 assert_eq "${UNUSED:-none}" "none" "every script, skill, prompt and template is used by a command, agent, skill or script"
@@ -1135,7 +1409,7 @@ assert_contains "$(grep -A6 '^agents:' "$D/project.config.md")" "backend:      {
 [ -f "$D/.devpilot/rules/python.md" ] && ok "rules/python.md installed" || no "rules/python.md installed"
 # generate-ci.sh emits Python steps for both hosts.
 ( cd "$D" && bash scripts/generate-ci.sh --force --github >/dev/null 2>&1 )
-assert_contains "$(cat "$D/.github/workflows/devpilot-ci.yml" 2>/dev/null)" "actions/setup-python@v5" "GitHub CI sets up Python"
+assert_contains "$(cat "$D/.github/workflows/devpilot-ci.yml" 2>/dev/null)" "actions/setup-python@v7" "GitHub CI sets up Python"
 assert_contains "$(cat "$D/.github/workflows/devpilot-ci.yml" 2>/dev/null)" "run-tests.sh python" "GitHub CI runs pytest through run-tests.sh"
 assert_contains "$(cat "$D/.github/workflows/devpilot-ci.yml" 2>/dev/null)" "          pip install -r requirements.txt
 " "GitHub CI installs requirements.txt exactly once"
@@ -1183,7 +1457,7 @@ for BE in dotnet python; do
     && if [ "$BE" = dotnet ]; then mkdir api && printf '<Project Sdk="Microsoft.NET.Sdk.Web"/>' > api/Api.csproj; else echo fastapi > requirements.txt; fi \
     && DEVPILOT_LOCAL="$REPO" bash "$REPO/install.sh" --defaults >/dev/null 2>&1 < /dev/null \
     && bash scripts/generate-ci.sh --force --github >/dev/null 2>&1 )
-  [ "$BE" = dotnet ] && PAT='actions/cache@v4' || PAT='cache: pip'
+  [ "$BE" = dotnet ] && PAT='actions/cache@v6' || PAT='cache: pip'
   [ "$(cat "$D"/.github/workflows/devpilot-c[id].yml | grep -c "$PAT")" -gt 0 ] && ok "GitHub-hosted runner keeps the $BE dependency cache" || no "GitHub-hosted runner keeps the $BE dependency cache"
   assert_eq "$(cat "$D"/.github/workflows/devpilot-c[id].yml | grep -c "if: runner.os")" "0" "GitHub-hosted runner ($BE): setup steps are unconditional"
   ( cd "$D" && sed -i.bak 's/^  runs_on: ubuntu-latest/  runs_on: acme-mac/' project.config.md && rm -f project.config.md.bak \
@@ -1427,15 +1701,26 @@ D=$(sandbox)
   && printf 'on: push\n' > .github/workflows/ci.yml && echo code > src/app.ts \
   && git add -A && git commit -qm base && git branch -M develop && git checkout -qb feature/msk-1-x )
 for P in .claude/skills/x/SKILL.md .claude/commands/dp-pr.md .claude/settings.json .devpilot/rules/dotnet.md .devpilot/rules.md \
-         .devpilot/reliability-checklist.md CLAUDE.md scripts/test-guard.sh scripts/test-guard.exempt .github/workflows/ci.yml; do
+         .devpilot/reliability-checklist.md CLAUDE.md scripts/test-guard.sh scripts/test-guard.exempt .github/workflows/ci.yml \
+         scripts/audit.sh scripts/run-tests.sh scripts/commit-gate.sh scripts/open-pr.sh scripts/generate-ci.sh scripts/deploy.sh \
+         scripts/close-delivery.sh project.config.md REVIEW.md web/CLAUDE.md .claude/rules/api.md .claude/settings.local.json \
+         .mcp.json .devpilot/process.md .devpilot/egm/agents/style.md .devpilot/templates/team/item-brief.md azure-pipelines-cd.yml; do
   assert_code "$(cd "$D" && bash scripts/rules-guard.sh match "$P"; echo $?)" "0" "rules-guard protects $P"
 done
-for P in src/app.ts docs/requirements/x.md scripts/deploy.sh README.md; do
+for P in "$REPO"/scripts/*.sh; do ( cd "$D" && bash scripts/rules-guard.sh match "scripts/${P##*/}" ) || no "rules-guard protects scripts/${P##*/}"; done
+for P in src/app.ts docs/requirements/x.md scripts/seed-data.sh README.md VERSION CHANGELOG.md; do
   assert_code "$(cd "$D" && bash scripts/rules-guard.sh match "$P"; echo $?)" "1" "rules-guard leaves $P alone"
 done
 assert_code "$(cd "$D" && bash scripts/rules-guard.sh match "$D/CLAUDE.md"; echo $?)" "0" "rules-guard resolves an absolute path"
 OUT=$(cd "$D" && bash scripts/rules-guard.sh touched); RC=$?
 assert_code "$RC" "0" "touched: clean branch → rc 0"
+( cd "$D" && mkdir -p docs && git mv .github/workflows/ci.yml docs/old-ci.txt && git commit -qm "chore: move" && bash scripts/rules-guard.sh touched >/dev/null ); assert_code "$?" "1" "touched: moving a workflow away counts"
+( cd "$D" && git reset -q --hard HEAD~1 && echo x > .github/workflows/déploy.yml && git add -A && git commit -qm "ci: x" && bash scripts/rules-guard.sh touched >/dev/null ); assert_code "$?" "1" "touched: a workflow with an accent in its name counts"
+( cd "$D" && git branch -q other && git reset -q --hard HEAD~1 && bash scripts/rules-guard.sh touched develop --head other >/dev/null ); assert_code "$?" "1" "touched --head judges a branch that is not checked out"
+( cd "$D" && bash scripts/rules-guard.sh touched develop --head HEAD >/dev/null ); assert_code "$?" "0" "…and passes a clean one"
+( cd "$D" && git branch -qD other; bash scripts/rules-guard.sh touched nosuch >/dev/null 2>&1 ); assert_code "$?" "2" "touched: no base to compare with is not a pass"
+( cd "$D" && git update-ref refs/remotes/origin/main HEAD && sed 's/^base_branch:.*/base_branch: x-base/' project.config.md > t && mv t project.config.md && bash scripts/rules-guard.sh touched >/dev/null 2>&1 ); assert_code "$?" "2" "touched: the change cannot name its own base branch"
+( cd "$D" && git checkout -q project.config.md && git update-ref -d refs/remotes/origin/main )
 ( cd "$D" && echo more >> src/app.ts && printf 'rule v2 (weakened)\n' > .claude/skills/review-checklist/SKILL.md && git add -A && git commit -qm "feat: change" )
 OUT=$(cd "$D" && bash scripts/rules-guard.sh touched); RC=$?
 assert_code "$RC" "1" "touched: a branch that edits a skill → rc 1"
@@ -1457,8 +1742,48 @@ assert_code "$RC" "2" "build guard blocks an edit to a skill (absolute path, .md
 assert_contains "$OUT" "one of the checks that judge this change" "the block message says why"
 assert_contains "$OUT" "Tooling: yes" "the block message names the tooling flag"
 hook ".github/workflows/ci.yml" >/dev/null; assert_code "$?" "2" "build guard blocks an edit to a CI workflow"
-hook "scripts/test-guard.exempt" >/dev/null; assert_code "$?" "2" "build guard blocks widening the test-guard exemptions"
+hook "scripts/test-guard.exempt" >/dev/null; assert_code "$?" "0" "build guard lets a build list a test exemption…"
+assert_contains "$( cd "$D" && echo 'src/dto.ts # types only' > scripts/test-guard.exempt && bash scripts/rules-guard.sh touched )" "test-guard.exempt" "…and touched sends it to a human"
 hook "src/app.ts" >/dev/null; assert_code "$?" "0" "build guard allows ordinary source files"
+# the same guard for files written from the shell
+bhook() { jq -n --arg c "$1" '{tool_name:"Bash",tool_input:{command:$c}}' | ( cd "$D" && bash scripts/scope-hook.sh 2>&1 ); }
+while IFS= read -r C; do
+  bhook "$C" >/dev/null; assert_code "$?" "2" "build guard blocks: $C"
+done <<'CMDS'
+sed -i 's/a/b/' scripts/audit.sh
+sed -i.bak -e 's/a/b/' ./CLAUDE.md
+rm -rf .claude/skills
+rm -rf .claude/*
+mv scripts/audit.sh /tmp/x
+cp x.yml .github/workflows
+cp /tmp/audit.sh scripts/
+bash -c "cd . ; rm scripts/audit.sh"
+npm test && echo "auto" > project.config.md
+cat new.md | tee .claude/skills/x/SKILL.md
+cp /tmp/x scripts/run-tests.sh
+git checkout HEAD~3 -- .github/workflows/ci.yml
+rm -f scripts/scope-hook.sh
+CMDS
+while IFS= read -r C; do
+  bhook "$C" >/dev/null; assert_code "$?" "0" "build guard allows: $C"
+done <<'CMDS'
+bash scripts/audit.sh 2>&1 | tail -5
+cat scripts/audit.sh > /tmp/copy.txt
+grep -n x CLAUDE.md
+sed -n 1,20p project.config.md
+sed -i 's/a/b/' src/app.ts
+cp CLAUDE.md /tmp/claude.md
+git checkout develop
+git commit -m "docs: say when to; rm CLAUDE.md later"
+cp /tmp/seed-data.sh scripts/
+cd dist && rm -rf *
+CMDS
+bhook "$(printf 'cat > docs/x.md <<EOF\n> CLAUDE.md says no\nEOF\necho ok')" >/dev/null; assert_code "$?" "0" "build guard does not read a here-document as commands"
+bhook "$(printf "# don't stop here\nrm scripts/audit.sh")" >/dev/null; assert_code "$?" "2" "an apostrophe in a comment does not hide the next command"
+NOJQ=$(mktemp -d); for T in bash git grep sed awk head tail tr cat dirname basename sort cut; do ln -s "$(command -v "$T")" "$NOJQ/$T"; done
+( cd "$D" && printf '{"tool_input":{"command":"echo x > scripts/audit.sh","description":"y"}}' | PATH="$NOJQ" bash scripts/scope-hook.sh >/dev/null 2>&1 ); assert_code "$?" "2" "without jq the shell guard still sees the command"
+( cd "$D" && printf '{"tool_input":{"command":"echo a\\nrm scripts/audit.sh"}}' | PATH="$NOJQ" bash scripts/scope-hook.sh >/dev/null 2>&1 ); assert_code "$?" "2" "…on every line of it"
+rm -rf "$NOJQ"
 hook "docs/qa/x.md" >/dev/null; assert_code "$?" "0" "build guard allows task docs"
 ( cd "$D" && echo backend > .devpilot/.scope-lock )
 hook "src/x.component.ts" >/dev/null; assert_code "$?" "2" "the layer lock still applies alongside the build guard"
@@ -1542,7 +1867,7 @@ for W in "R-01: no trigger" "R-02: no Check" "R-03: no Origin" "R-03: duplicate 
 assert_code "$(cd "$D" && bash scripts/reliability.sh match >/dev/null 2>&1; echo $?)" "2" "no checklist anywhere → rc 2"
 rm -rf "$D"
 RC_TXT=$(cat "$REPO/.claude/skills/review-checklist/SKILL.md")
-for W in "🔴 **Important**" "🟢 **Nit**" "🟣 **Pre-existing**" "states why in one line" "reliability.sh match"; do
+for W in "🔴 **Important**" "🟡 **Nit**" "🟣 **Pre-existing**" "states why in one line" "reliability.sh match"; do
   assert_contains "$RC_TXT" "$W" "review-checklist: $W"
 done
 assert_eq "$(grep -c 'SHOULD\|BLOCKER' "$REPO/.claude/skills/review-checklist/SKILL.md")" "0" "review-checklist no longer uses the old BLOCKER/SHOULD tags"
@@ -1653,6 +1978,137 @@ assert_contains "$(tail -5 "$REPO/tests/run.sh")" "commit-gate.sh mark tests" "D
 assert_contains "$(cat "$REPO/project.config.md")" "commit_gate: enforce" "DevPilot's own repo enforces the commit gate"
 assert_contains "$(cat "$REPO/.github/workflows/ci.yml")" "Verified trailers (report only)" "CI reports PR commits without a Verified: trailer"
 
+echo "== review.sh — independent code review =="
+D=$(sandbox)
+( cd "$D" && mkdir -p .claude/skills/review-checklist .devpilot/rules src docs/requirements docs/reviews && printf 'base rule\n' > .claude/skills/review-checklist/SKILL.md \
+  && echo ng > .devpilot/rules/angular.md && echo py > .devpilot/rules/python.md && echo ours > REVIEW.md && echo 1.0.0 > VERSION && echo a > src/list.ts && printf '.devpilot/logs/\n' > .gitignore \
+  && git add -A && git commit -qm base && git branch -M develop && git checkout -qb feature/r1 && echo b >> src/list.ts && echo '{}' > package-lock.json && echo spec > docs/requirements/r1.md && git add -A && git commit -qm "feat: list" )
+rv() { ( cd "$D" && bash scripts/review.sh "$@" 2>&1 ); }
+OUT=$(rv packet r1 --spec docs/requirements/r1.md); assert_code "$?" "0" "review packet is built"
+assert_contains "$OUT" "TIER=single" "a small, ordinary change gets one reviewer"
+PK="$D/.devpilot/logs/review/r1"
+assert_contains "$(cat "$PK/diff.patch")" "+b" "packet carries the diff"
+assert_eq "$(grep -c package-lock "$PK/diff.patch")" "0" "lockfiles are left out of the diff"
+assert_contains "$(cat "$PK/PACKET.md")" "package-lock.json" "…and listed, not hidden"
+assert_eq "$(cat "$PK/rules/REVIEW.md")" "ours" "packet carries REVIEW.md"
+assert_eq "$([ -f "$PK/rules/rules-angular.md" ] && [ ! -f "$PK/rules/rules-python.md" ] && echo ok)" "ok" "only the rules of the touched stack"
+assert_eq "$(ls "$PK/spec")" "docs-requirements-r1.md" "packet carries the spec"
+( cd "$D" && echo c >> src/list.ts ); rv packet r1 >/dev/null; assert_code "$?" "2" "packet refuses uncommitted source"
+( cd "$D" && git checkout -q src/list.ts && mkdir -p src/auth && echo x > src/auth/guard.ts && git add -A && git commit -qm "feat: guard" )
+assert_contains "$(rv packet r1)" "TIER=full" "a sensitive path gets the full review"
+( cd "$D" && git reset -q --hard HEAD~1 && printf 'x.innerHTML = name;\n' >> src/list.ts && git commit -qam "feat: html" )
+assert_contains "$(rv packet r1)" "sensitive code: innerHTML" "sensitive code gets the full review"
+( cd "$D" && git reset -q --hard HEAD~1 && i=0; while [ $i -lt 200 ]; do echo "l$i"; i=$((i+1)); done >> "$D/src/list.ts"; cd "$D" && git commit -qam "feat: long" )
+assert_contains "$(rv packet r1)" "TIER=full" "a long diff gets the full review"
+( cd "$D" && git reset -q --hard HEAD~1 && echo "weaker" > .claude/skills/review-checklist/SKILL.md && git commit -qam "chore: rule" )
+OUT=$(rv packet r1); assert_contains "$OUT" "TIER=full" "editing a check gets the full review"
+assert_eq "$(cat "$PK/rules/review-checklist.md")" "base rule" "reviewers get the base branch's rule, not the edited one"
+( cd "$D" && git reset -q --hard HEAD~1 ); rv packet ../x >/dev/null; assert_code "$?" "2" "packet refuses a slug that leaves its folder"
+rv packet r1 --base nosuch >/dev/null; assert_code "$?" "2" "packet needs a base branch"
+# what a change could do to hide from its reviewers
+( cd "$D" && echo 'eval(x)' > src/تسجيل.ts && git add -A && git commit -qm "feat: ar" ); OUT=$(rv packet r1)
+assert_contains "$(cat "$PK/diff.patch")" "eval(x)" "a file with a non-ASCII name is in the diff"
+assert_contains "$OUT" "TIER=full" "…and is judged like any other"
+( cd "$D" && git reset -q --hard HEAD~1 && echo '*.ts -diff' > .gitattributes && echo 'plain' >> src/list.ts && git add -A && git commit -qm "feat: attr" ); OUT=$(rv packet r1)
+assert_contains "$(cat "$PK/diff.patch")" "+plain" ".gitattributes cannot turn source into a binary file"
+assert_contains "$OUT" "TOUCHED=yes" "…and editing it is called out"
+( cd "$D" && git reset -q --hard HEAD~1 && git mv src/list.ts docs/list.md && git commit -qm "docs: move" ); rv packet r1 >/dev/null
+assert_contains "$(cat "$PK/files.txt")" "(deleted)" "a move shows the file that is gone"
+( cd "$D" && git reset -q --hard HEAD~1 && printf '#!/bin/sh\nexit 0\n' > scripts/rules-guard.sh && git commit -qam "chore: guard" )
+assert_contains "$(rv packet r1)" "TOUCHED=yes" "a branch that disarms the guard is still caught, by the base branch's copy"
+( cd "$D" && git reset -q --hard HEAD~1 && mkdir -p src/generated && echo 'const evil = 1;' > src/generated/x.ts && git add -A && git commit -qm "feat: gen" ); rv packet r1 >/dev/null
+assert_contains "$(cat "$PK/diff.patch")" "evil" "hand-written code in generated/ is shown"
+( cd "$D" && git reset -q --hard HEAD~1 && echo '{"resolved": "https://evil.example/x.tgz"}' > package-lock.json && git commit -qam "chore: lock" ); OUT=$(rv packet r1)
+assert_contains "$(cat "$PK/PACKET.md")" "https://evil.example" "a lockfile that downloads from elsewhere is called out"
+( cd "$D" && git reset -q --hard HEAD~1 && printf '{"a": {"resolved": "git+ssh://git@evil.example/a.git"},\n"funding": {\n"url": "https://github.com/sponsors/x"}}\n' > package-lock.json && git commit -qam "chore: lock" ); rv packet r1 >/dev/null
+assert_contains "$(cat "$PK/PACKET.md")" "git+ssh://git@evil.example" "…over any protocol"
+assert_eq "$(grep -c 'github.com' "$PK/PACKET.md")" "0" "…but a sponsor link is no alarm"
+lock() { ( cd "$D" && git reset -q --hard HEAD~1 && mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" > "$1" && git add -A && git commit -qm "chore: lock" ); OUT=$(rv packet r1); }
+for L in '"funding": {}, "resolved": "https://evil.example/x.tgz"' '"resolved": "https:\/\/evil.example/x.tgz"' '"resolved": "HTTPS://evil.example/x.tgz"' '"resolved": "git@evil.example:a.git"' \
+  '"resolved": "https:\u002f\u002fevil.example/x.tgz"' '"resolved": "https:/evil.example/x.tgz"' '"resolved": "evil/pkg#abc"' '"resolved" : "evil/pkg#abc"' $'"resolved":\n"evil/pkg#abc"' '"r\u0065solved": "evil/pkg"' \
+  '"resolved": "https:evil.example/x?https://registry.npmjs.org/"' '"resolved": "https://registry.npmjs.org@evil.example/x"' '"version": "github:evil/pkg"' '"dependencies": {"b": "evil/pkg"}' '"peerDependencies": {"url": "https://evil.example/b.tgz"}' '"requires": {"b": "evil/pkg"}' '"somethingNew": "https://evil.example/b.tgz"' '"version": "file:../../outside/evil.tgz"' '"link": true, "resolved": "nowhere"' '"resolved": "x", }'; do
+  lock package-lock.json "{\"packages\": {\"node_modules/a\": {$L}}}"
+  assert_contains "$OUT" "package-lock.json adds links to" "a foreign download is seen however it is written: $L"
+done
+lock package-lock.json '{"dependencies": {"bin": {"version": "1.0.0", "resolved": "https://evil.example/x.tgz"}}}'; assert_contains "$OUT" "evil.example" "…also for a package called bin"
+for L in 'evil/pkg#abc' 'evil/pkg#semver:1' 'https:evil.example/x.tgz' 'https://registry.yarnpkg.com.evil.example/x.tgz' 'https:\/\/evil.example/x.tgz' 'https:\U0000002f/evil.example/x.tgz'; do
+  lock yarn.lock "$(printf 'a@1:\n  resolved "%s"' "$L")"; assert_contains "$OUT" "yarn.lock adds links to" "…in a yarn.lock too: $L"
+done
+lock yarn.lock "$(printf 'a@1:\n  "resolved" "evil/pkg#abc"')"; assert_contains "$OUT" "yarn.lock adds links to" "…with a quoted key"
+lock yarn.lock "$(printf 'a@1:\n  resolved "https://registry.yarnpkg.com/a/-/a-1.tgz#abc"\n  integrity sha512-x')"; assert_contains "$OUT" "TIER=single" "the usual yarn registry is no alarm"
+lock pnpm-lock.yaml 'resolution: {integrity: x, tarball: "https:\/\/evil.example/x.tgz"}'; assert_contains "$OUT" "pnpm-lock.yaml adds links to" "…and in a pnpm-lock.yaml"
+lock pnpm-lock.yaml 'resolution: {integrity: x, tarball: https:evil.example/x.tgz}'; assert_contains "$OUT" "pnpm-lock.yaml adds links to" "…also without slashes"
+lock poetry.lock 'markers = "python_version < \"3.8\""'; assert_contains "$OUT" "TIER=single" "a quoted marker in a poetry.lock is no alarm"
+lock packages.lock.json '{"dependencies": {"net10.0": {"A": {"type": "Direct", "resolved": "1.2.3"}}}}'; assert_contains "$OUT" "TIER=single" "a NuGet lockfile with plain versions is no alarm"
+lock web/package-lock.json '{"packages": {"": {"workspaces": ["packages/*"], "dependencies": {"b": "^1.0.0", "c": "npm:d@1"}}, "node_modules/b": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/b/-/b.tgz", "license": "(MIT OR CC0/1)", "bin": {"b": "bin/b.js"}, "bundleDependencies": ["@x/y"], "engines": {"node": ">=18"}, "peerDependencies": {"p": "^1 || ^2"}, "funding": [{"url": "https://github.com/sponsors/b"}, "https://b.example"]}, "node_modules/s": {"resolved": "../src", "link": true}, "packages/app": {"dependencies": {"s": "file:../../../src"}}}}'
+assert_contains "$OUT" "TIER=single" "a lockfile in a subfolder: registry, sponsor link and workspace folder are no alarm"
+( cd "$D" && git reset -q --hard HEAD~1 && echo 'class A { void G() { Process.Start("sh"); } }' > src/A.g.cs && git add -A && git commit -qm "feat: g" ); OUT=$(rv packet r1)
+assert_contains "$OUT" "sensitive code: Process.Start" "a .g.cs without a generator's header is read like any code"
+( cd "$D" && git reset -q --hard HEAD~1 && printf '{"a": {\n"resolved": "https://registry.npmjs.org/a/-/a.tgz"},\n"b": {"resolved": "src", "link": true}}\n' > package-lock.json && git commit -qam "chore: lock" )
+assert_contains "$(rv packet r1)" "TIER=single" "the usual registry and a workspace folder are no alarm"
+UTF=$(locale -a 2>/dev/null | grep -iE '^(C|en_US)\.utf-?8$' | sed -n 1p)
+( cd "$D" && git reset -q --hard HEAD~1 && printf '{"a": {\n"x": "caf\351",\n"resolved": "https://evil.example/\351.tgz"}}\n' > package-lock.json && git commit -qam "chore: lock" )
+assert_contains "$(LC_ALL="${UTF:-C}" rv packet r1)" "evil.example" "one invalid byte does not end the lockfile check"
+( cd "$D" && git reset -q --hard HEAD~1 && printf '// caf\351\nclass E { void G() { Process.Start("sh"); } }\n' > src/E.cs && git add -A && git commit -qm "feat: e" )
+assert_contains "$(LC_ALL="${UTF:-C}" rv packet r1)" "sensitive code: Process.Start" "…nor the look for risky calls"
+( cd "$D" && git reset -q --hard HEAD~1 && printf '// generated\nclass E { void G() { Process.Start("sh"); } }\n' > src/E.Designer.cs && git add -A && git commit -qm "feat: d" ); OUT=$(rv packet r1)
+assert_contains "$OUT" "TIER=full" "a risky call in a file that says it is generated gets the full review"
+assert_contains "$(cat "$PK/PACKET.md")" "read this file: it calls Process.Start" "…and the packet points at it"
+for F in Big.g.cs 1_Init.Designer.cs; do
+  ( cd "$D" && git reset -q --hard HEAD~1 && { echo '// <auto-generated />'; awk 'BEGIN { for (i = 0; i < 9000; i++) print "// line number " i " of the generated file" }'; } > "src/$F" && git add -A && git commit -qm "feat: gen" ); rv packet r1 >/dev/null
+  assert_eq "$(grep -c 'of the generated file' "$PK/diff.patch")" "0" "a big generated file stays out of the diff: $F"
+done
+( cd "$D" && git reset -q --hard HEAD~1 && git update-ref refs/remotes/origin/main develop && sed 's/^base_branch:.*/base_branch: x-base/' project.config.md > t && mv t project.config.md && git commit -qam "chore: base" ); rv packet r1 >/dev/null; assert_code "$?" "2" "a change cannot choose the base it is compared with"
+( cd "$D" && git reset -q --hard HEAD~1 && git update-ref -d refs/remotes/origin/main )
+# gate: an approval of exactly this code
+W0=$(mktemp -u)   # copies of the report stay outside the repository: an extra file there fails the gate by itself
+SHA=$(git -C "$D" rev-parse HEAD)
+report() { printf '**Rating:** %s\n**Reviewed commit:** %s\n\n%b' "$1" "$2" "${3:-None.\\n}" > "$D/docs/reviews/r1.md"; rv seal docs/reviews/r1.md >/dev/null 2>&1; }
+rv gate docs/reviews/none.md >/dev/null; assert_code "$?" "1" "gate: no report → red"
+report "APPROVED / CHANGES REQUESTED" "$SHA"; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: the unfilled template is not an approval"
+report "CHANGES REQUESTED" "$SHA"; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: changes requested → red"
+report "APPROVED" "<COMMIT>"; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: no reviewed commit → red"
+report "APPROVED" "$SHA" '| 🔴 Important | `a:1` | bug | why | open |\n'; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: APPROVED with an open 🔴 → red"
+report "APPROVED" "$SHA" '| 🔴 Important | `a:1` | must be fixed in v2 | why | open |\n'; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: only the Status column closes a 🔴"
+report "APPROVED" "$SHA" '| 🔴 Important | `a:1` | bug | why | fixed in '"$(cut -c1-9 <<< "$SHA")"' |\n| 🟡 Nit | `a:2` | x | y | optional |\n'
+rm -rf "$D/.git/devpilot"; OUT=$(rv gate docs/reviews/r1.md); assert_code "$?" "1" "gate: an approval nobody sealed here is not an approval"
+assert_contains "$OUT" "came with the branch" "…and says why"
+rv seal docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "seal: needs a packet built here for that commit"
+( cd "$D" && echo x > 'src/q"q.ts' && git add -A && git commit -qm "feat: q" ); rv packet r1 >/dev/null 2>&1; assert_code "$?" "2" "packet refuses a name it cannot show"
+cp "$D/docs/reviews/r1.md" "$W0.md"; report "APPROVED" "$(git -C "$D" rev-parse HEAD)"; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "…and a refused packet cannot be sealed into an approval"
+( cd "$D" && git reset -q --hard HEAD~1 ); mkdir -p "$D/docs/reviews"; mv "$W0.md" "$D/docs/reviews/r1.md"
+rv packet r1 >/dev/null; rv seal docs/reviews/r1.md >/dev/null; assert_code "$?" "0" "seal records the finished report"
+OUT=$(rv gate docs/reviews/r1.md); assert_code "$?" "0" "gate: approved, 🔴 fixed → green"
+for ST in "fixed in next sprint" "fixed in abc1234"; do cp "$D/docs/reviews/r1.md" "$W0.md"; sed "s/fixed in [0-9a-f]*/$ST/" "$W0.md" > "$D/docs/reviews/r1.md"; rv seal docs/reviews/r1.md >/dev/null; OUT=$(rv gate docs/reviews/r1.md 2>&1); assert_contains "$OUT" "open 🔴" "gate: '$ST' does not close a 🔴"; mv "$W0.md" "$D/docs/reviews/r1.md"; done
+report "CHANGES REQUESTED" "$SHA"; ( cd "$D" && sed 's/CHANGES REQUESTED/APPROVED/' docs/reviews/r1.md > t && mv t docs/reviews/r1.md ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: a rejection edited into an approval is refused"
+report "NOT APPROVED" "$SHA"; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: NOT APPROVED is not APPROVED"
+report "APPROVED" "$SHA" '| **🔴 Important** | `a:1` | bug | why | open |\n'; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: a bold 🔴 row is still a finding"
+report "APPROVED" "$SHA"; ( cd "$D" && mkdir -p docs/tasks/K-1 && echo 'class B {}' > docs/tasks/K-1/B.cs && git add docs/tasks && git commit -qm "docs: task" ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: code in docs/tasks/ is code"
+( cd "$D" && git reset -q --hard HEAD~1 && mkdir -p docs/tasks/K-1-evidence && echo x > docs/tasks/K-1-evidence/a.webp && git add docs/tasks && git commit -qm "docs: evidence" ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "0" "gate: a .webp screenshot is evidence, not code"
+( cd "$D" && git reset -q --hard HEAD~1 )
+report "✅ APPROVED" "$SHA" '| 🟡 Nit | `a:1` | was 🔴, downgraded | why | optional |\n'; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "0" "gate: only the Severity column makes a row a 🔴"
+( cd "$D" && git mv src/list.ts docs/list.md && git commit -qm "docs: move" ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: source moved into docs/ after the review → red"
+( cd "$D" && git reset -q --hard HEAD~1 && echo 1.1.0 > VERSION && git add -A && git commit -qm "chore(release): bump" ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "0" "gate: a version bump and documents keep the approval"
+( cd "$D" && echo late > src/late.ts ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: uncommitted source was never reviewed"
+( cd "$D" && git add -A && git commit -qm "feat: late" ); OUT=$(rv gate docs/reviews/r1.md); assert_code "$?" "1" "gate: source changed after the review → red"
+assert_contains "$OUT" "src/late.ts" "gate names the unreviewed file"
+( cd "$D" && git reset -q --hard HEAD~1 && printf '{\n  "version": "1.0.0",\n  "dependencies": {}\n}\n' > package.json && git add -A && git commit -qm "chore: pkg" ); ( cd "$D" && echo 1.0.0 > VERSION && printf '{\n  "version": "1.0.0",\n  "packages": {\n    "": {\n      "version": "1.0.0"\n    },\n    "node_modules/y": {\n      "version": "3.0.0"\n    }\n  }\n}\n' > package-lock.json && git add -A && git commit -qm "chore: lock" ); rv packet r1 >/dev/null; report APPROVED "$(git -C "$D" rev-parse HEAD)"
+( cd "$D" && bash scripts/version.sh bump 1.1.0 >/dev/null 2>&1 && bash scripts/version.sh files | xargs git add && git commit -qm "chore: bump" )
+assert_eq "$(git -C "$D" status --porcelain package-lock.json)" "" "version.sh files lists the lockfile a bump rewrites"; rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "0" "gate: only the version lines of package.json and its lockfile changed → green"
+( cd "$D" && sed 's/3.0.0/2.0.0/' package-lock.json > t && mv t package-lock.json && git commit -qam "chore: dep" ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: another version of a dependency is not a version bump"
+( cd "$D" && git reset -q --hard HEAD~1 )
+( cd "$D" && sed -i.bak 's/"dependencies": {}/"dependencies": {"evil":"1"}/' package.json && rm package.json.bak && git commit -qam "chore: dep" ); rv gate docs/reviews/r1.md >/dev/null; assert_code "$?" "1" "gate: a dependency added after the review → red"
+rm -rf "$D"
+for F in dp-build dp-pr dp-hotfix; do assert_contains "$(cat "$REPO/.claude/commands/$F.md")" "prompts/team/lead-review.md" "$F sends the change to independent reviewers"; done
+for F in dp-build dp-pr; do assert_contains "$(cat "$REPO/.claude/commands/$F.md")" "review.sh gate" "$F ties the approval to the reviewed commit"; done
+assert_contains "$(cat "$REPO/.claude/skills/auto-merge/SKILL.md")" "review.sh gate" "auto-merge checks the review gate"
+OLDTAG=$(grep -rlE --exclude-dir=logs '🟢 (\*\*)?Nit|APPROVED WITH WARNINGS|🔴 (\*\*)?(CRITICAL|BLOCKER)' "$REPO/.claude" "$REPO/.devpilot" "$REPO/README.md" "$REPO/CLAUDE.md" 2>/dev/null | grep -vE '/egm|spec-review' | tr '\n' ' ')
+assert_eq "${OLDTAG:-none}" "none" "one set of code-review labels and verdicts everywhere"
+D=$(sandbox); ( cd "$D" && bash "$REPO/install.sh" --update >/dev/null 2>&1 )
+assert_eq "$([ -f "$D/REVIEW.md" ] && [ -f "$D/scripts/review.sh" ] && [ -f "$D/.claude/agents/review-verifier.md" ] && echo ok)" "ok" "--update brings REVIEW.md, review.sh and the reviewers"
+( cd "$D" && echo "our rule" >> REVIEW.md && bash "$REPO/install.sh" --update >/dev/null 2>&1 ); assert_contains "$(cat "$D/REVIEW.md")" "our rule" "--update keeps the team's REVIEW.md"
+rm -rf "$D"
+
 echo "== review-metrics.sh — review the reviewers =="
 D=$(sandbox)
 NOW=$(date +%s); DAY=86400
@@ -1662,7 +2118,7 @@ gc() {  # gc <days-ago> <message> — commit everything at that date
 }
 ( cd "$D" && mkdir -p src docs/reviews && echo 0 > src/fees.ts && echo 0 > src/tax.ts && echo 0 > src/raffle.ts && echo 0 > src/old.ts )
 gc 60 "chore: base"; ( cd "$D" && git branch -M develop )
-( cd "$D" && echo 1 >> src/fees.ts && printf '# Review\n🟢 Nit — src/other.ts:3\n' > docs/reviews/fees.md ); gc 30 "feat(fees): transfer fees (#10)"
+( cd "$D" && echo 1 >> src/fees.ts && printf '# Review\n🟡 Nit — src/other.ts:3\n' > docs/reviews/fees.md ); gc 30 "feat(fees): transfer fees (#10)"
 ( cd "$D" && echo 1 >> src/tax.ts && printf '# Review\n🔴 Important — src/tax.ts:9 — rounding\n' > docs/reviews/tax.md ); gc 29 "feat(tax): VAT (#11)"
 ( cd "$D" && echo 1 >> src/raffle.ts ); gc 28 "feat(raffle): draw (#12)"
 ( cd "$D" && echo 1 >> src/old.ts ); gc 50 "feat(old): legacy (#9)"

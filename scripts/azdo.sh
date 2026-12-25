@@ -11,8 +11,9 @@
 # Repos + Pipelines (called by open-pr.sh and /dp-pr when the git host is Azure):
 #   pr-create <base> <title> <body-file|text> [--items "ADO-1 ADO-2"]   → PR URL
 #   pr-show <id>        STATUS= MERGE_STATUS= POLICIES_* URL= (key=value lines)
-#   pr-complete <id> [--merge-commit] [--keep-branch]
-#                       auto-complete (squash + delete branch by default); exit 0 merged, 3 waiting
+#   pr-complete <id> [--head <reviewed-sha>] [--merge-commit] [--keep-branch]
+#                       auto-complete (squash + delete branch by default); exit 0 merged, 3 not merged: armed and waiting, head-moved or unprotected
+#   pr-disarm <id>      switch a waiting auto-complete off (before you push again)
 #   pr-threads <id>     active review threads (TSV: thread-id  file:line  author  text)
 #   pr-reply <id> <thread-id> <text> [--resolve]
 #   ci <pr-id|branch> [--log]   latest pipeline run (+ failed-step log tails)
@@ -83,6 +84,13 @@ _az() {
 }
 _patch() { _az PATCH "$1" "$2" "application/json-patch+json"; }
 
+# _disarm <pr-id> → switch a waiting auto-complete off; says so loudly when that fails
+_disarm() {
+  _az PATCH "$REPO_API/pullrequests/$1?$V" '{"autoCompleteSetBy":{"id":"00000000-0000-0000-0000-000000000000"}}' >/dev/null && return 0
+  echo "❌ auto-complete of PR $1 could not be switched off — cancel it on the PR page NOW, or it merges what nobody reviewed." >&2
+  return 1
+}
+
 _id() { printf '%s' "$1" | grep -oE '[0-9]+' | tail -1; }
 _text_or_file() { if [ -f "$1" ]; then cat "$1"; else printf '%s' "$1"; fi; }
 
@@ -109,7 +117,7 @@ _story_type() {
   [ -n "${AZDO_STORY_TYPE:-}" ] && { echo "$AZDO_STORY_TYPE"; return; }
   local all t; all=$(_types)
   for t in "User Story" "Product Backlog Item" "Requirement" "Issue"; do
-    printf '%s\n' "$all" | grep -qx "$t" && { echo "$t"; return; }
+    grep -qx "$t" <<< "$all" && { echo "$t"; return; }
   done
   echo "Task"
 }
@@ -150,7 +158,7 @@ case "$cmd" in
     TYPE="${1:?type}"; SUMMARY="${2:?summary}"; BODY="${3:-}"; PARENT="${4:-}"; TAGS="${5:-}"
     case "$TYPE" in
       Epic) WIT="Epic" ;;
-      Bug)  ALL=$(_types); if printf '%s\n' "$ALL" | grep -qx "Bug"; then WIT="Bug"; else WIT=$(_story_type); TAGS="bug${TAGS:+,$TAGS}"; fi ;;
+      Bug)  ALL=$(_types); if grep -qx "Bug" <<< "$ALL"; then WIT="Bug"; else WIT=$(_story_type); TAGS="bug${TAGS:+,$TAGS}"; fi ;;
       Task|Subtask) WIT="Task" ;;
       *)    WIT=$(_story_type) ;;
     esac
@@ -319,11 +327,23 @@ case "$cmd" in
     echo "URL=$R_ORG/$(dp_urlenc "$R_PROJ")/_git/$(dp_urlenc "$R_REPO")/pullrequest/$ID"
     ;;
 
+  pr-disarm)
+    _disarm "$(_id "${1:?pr-id}")" ;;
+
   pr-complete)
-    ID=$(_id "${1:?pr-id}"); STRATEGY="squash"; DELETE=true
-    for O in "${@:2}"; do case "$O" in --merge-commit) STRATEGY="noFastForward" ;; --keep-branch) DELETE=false ;; esac; done
+    ID=$(_id "${1:?pr-id}"); STRATEGY="squash"; DELETE=true; WANT=""; shift
+    while [ $# -gt 0 ]; do case "$1" in
+      --head) WANT="${2:?--head needs a commit}"; shift ;; --merge-commit) STRATEGY="noFastForward" ;; --keep-branch) DELETE=false ;;
+    esac; shift; done
     R=$(_az GET "$REPO_API/pullrequests/$ID?$V") || exit 1
     [ "$(echo "$R" | jq -r '.status')" = "completed" ] && { echo "merged"; exit 0; }
+    # Azure compares nothing by itself: an auto-complete armed for the reviewed commit would merge a later one.
+    head_moved() {
+      [ -n "$WANT" ] && [ "$1" != "$WANT" ] || return 1
+      echo "not merged: the PR is at $1, the reviewed commit is $WANT. Review the new commits, or run again if you have just pushed." >&2
+      _disarm "$ID"; echo "head-moved"
+    }
+    head_moved "$(echo "$R" | jq -r '.lastMergeSourceCommit.commitId // "unknown"')" && exit 3
     # Without a build-validation policy, auto-complete would merge instantly with no
     # server-side CI. Refuse unless explicitly allowed.
     PID=$(echo "$R" | jq -r '.repository.project.id')
@@ -340,11 +360,14 @@ case "$cmd" in
       mergeCommitMessage:"\(.title) (PR \(.pullRequestId))"}}')" >/dev/null || exit 1
     WAIT="${AZDO_MERGE_WAIT:-120}"; T=0
     while [ "$T" -lt "$WAIT" ]; do
-      S=$(_az GET "$REPO_API/pullrequests/$ID?$V" | jq -r '"\(.status) \(.mergeStatus // "")"')
+      R=$(_az GET "$REPO_API/pullrequests/$ID?$V"); S=$(echo "$R" | jq -r '"\(.status) \(.mergeStatus // "")"')
+      TIP=$(echo "$R" | jq -r '.lastMergeSourceCommit.commitId // empty')
       case "$S" in
-        completed*) echo "merged"; exit 0 ;;
-        *conflicts*) echo "conflicts"; exit 1 ;;
+        completed*) [ -z "$WANT" ] || [ "$TIP" = "$WANT" ] || echo "⚠️  merged at ${TIP:-an unknown commit}, not at the reviewed $WANT — review what came in." >&2
+                    echo "merged"; exit 0 ;;
+        *conflicts*) _disarm "$ID"; echo "conflicts"; exit 1 ;;   # the commit that solves them is not reviewed yet
       esac
+      [ -z "$TIP" ] || { head_moved "$TIP" && exit 3; }
       sleep 10; T=$((T + 10))
     done
     echo "auto-complete armed — completes when branch policies pass"
@@ -369,7 +392,7 @@ case "$cmd" in
 
   ci)
     TARGET="${1:?pr-id or branch}"
-    if printf '%s' "$TARGET" | grep -qE '^[0-9]+$'; then REF="refs/pull/$TARGET/merge"; else REF="refs/heads/$TARGET"; fi
+    if [[ "$TARGET" =~ ^[0-9]+$ ]]; then REF="refs/pull/$TARGET/merge"; else REF="refs/heads/$TARGET"; fi
     B=$(_az GET "$RP/_apis/build/builds?branchName=$(dp_urlenc "$REF")&\$top=1&queryOrder=queueTimeDescending&$V" | jq '.value[0] // empty')
     [ -n "$B" ] || { echo "CI=none"; exit 0; }
     echo "$B" | jq -r '"CI=\(.status)", "RESULT=\(.result // "pending")", "BUILD_ID=\(.id)", "URL=\(._links.web.href)"'

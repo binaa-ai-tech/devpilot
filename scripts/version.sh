@@ -107,7 +107,11 @@ set -- ${ARGS[@]+"${ARGS[@]}"}
 cmd="${1:-current}"; shift || true
 case "$cmd" in
   current) current "$REF" ;;
-  files)   files ;;
+  files)   # everything a bump writes: the version files and the npm lockfile beside a package.json
+    files | while IFS= read -r f; do
+      echo "$f"
+      case "$f" in *package.json) [ -f "${f%package.json}package-lock.json" ] && echo "${f%package.json}package-lock.json" ;; esac
+    done; exit 0 ;;
   next)    next "${1:?Usage: version.sh next <major|minor|patch>}" "$(current "$REF")" ;;
   bump)
     NEW=$(next "${1:?Usage: version.sh bump <major|minor|patch|X.Y.Z> [--ref <git-ref>]}" "$(current "$REF")") || exit 1

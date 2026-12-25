@@ -18,7 +18,7 @@ INTAKE → READY → SPRINT → BUILD → VERIFY → MERGE → RELEASE → OPERA
 | 3 | **Sprint** | `/dp-sprint` | Only READY Stories enter; sprint has a goal and a recommended run order. |
 | 4 | **Build** | `/dp-build` | One branch per sprint; each layer agent edits only its layer (its prompt; `scope-guard.sh <layer>` reports cross-layer changes, `.devpilot/.scope-lock` enforces one layer on demand); every commit conventional, build never left red (`core-rules`). |
 | 5 | **Verify** | QA agent, `/dp-test` | Test cases derived per AC and pyramid respected (`test-design`: Vitest · xUnit + real SQL Server · Playwright UI journeys per `ui-e2e-playwright`); suites run token-lean via `scripts/run-tests.sh`; perf budgets proven when in scope (`performance`); QA verdict **PASS** per Story. Then the change is **run**: `scripts/verify.sh` starts the app and drives the journeys the diff touches from `docs/feature-map.md` in a real browser; screenshots + `verify-report.md` land in `docs/tasks/<KEY>-evidence/` (`verify-change`). No passing report (or written "no runtime surface" reason) → no PR. |
-| 6 | **Merge** | `/dp-build` · `/dp-pr` | Review read from the base branch (`rules-guard.sh show`), the diff-triggered reliability items answered with evidence (`reliability.sh match`), findings tagged 🔴 Important / 🟢 Nit / 🟣 Pre-existing; version bumped from `develop`'s version (feature → minor, bug → patch) and the PR titled `[vX.Y.Z]`; the `auto-merge` gate ladder all green **on the PR head**; squash-merge; then items **Done**, Epic Done when its children are, sprint closed when empty (`close-delivery.sh`). Fix loop bounded; humans merge when `merge_policy: pr-only`. |
+| 6 | **Merge** | `/dp-build` · `/dp-pr` | Reviewed by zero-context `review-*` agents that did not build it, each finding checked by `review-verifier`, rules from the base branch, approval tied to one commit (`review.sh gate`); the diff-triggered reliability items answered with evidence (`reliability.sh match`), findings tagged 🔴 Important / 🟡 Nit / 🟣 Pre-existing; version bumped from `develop`'s version (feature → minor, bug → patch) and the PR titled `[vX.Y.Z]`; the `auto-merge` gate ladder all green **on the PR head**; squash-merge; then items **Done**, Epic Done when its children are, sprint closed when empty (`close-delivery.sh`). Fix loop bounded; humans merge when `merge_policy: pr-only`. |
 | 7 | **Release** | `/dp-release` | `devpilot-cd` builds once and promotes the same artifact DEV→SIT→UAT→PRD with smoke tests (`deploy.sh`, `smoke.sh`); UAT and PRD wait for a human approval; tag + `main` only after PRD is verified; rollback = the pipeline on the previous tag (`release-ops`). |
 | 8 | **Operate** | `/dp-hotfix` · `/dp-status` | Incidents get a blameless postmortem; action items return to Intake; SLOs watched (`release-ops`). |
 
@@ -40,6 +40,7 @@ No tracker configured? The run asks once — connect one or continue locally —
 |------|-------|------|
 | Business Analyst | `team-ba` | Intake, dedup, requirements, Definition of Ready |
 | Team Lead | `team-lead` | Implementation plans, ADRs, review gate, merge decision |
+| Reviewers | `review-correctness` · `review-security` · `review-design` · `review-verifier` | Independent Goldfish code review: read-only, no history, no stake in the change |
 | Developers | `team-frontend` (Angular) / `team-dotnet` (.NET + SQL Server) / `team-python` (Python) | Layer implementation, tests next to code, OpenAPI contract kept in sync |
 | QA Engineer | `team-qa` | Test-case design, coverage, mutation mindset, the verdict |
 
@@ -47,7 +48,7 @@ No tracker configured? The run asks once — connect one or continue locally —
 
 - **Spec-first** — every change traces to a verifiable AC (`core-rules`, `definition-of-ready`).
 - **Defect standard** — a bug is a single typed `Bug` issue (no Epic→Story), routed by
-  severity: **P0/P1 → `/dp-hotfix`** (branch from `main`, postmortem); **P2 → active sprint**;
+  severity: **P0/P1 → `/dp-hotfix`** (branch from the deployed tag, postmortem); **P2 → active sprint**;
   **P3 → next sprint, batched**. The P0/P1 redirect is **hard-enforced** by
   `scripts/tracker.sh hotfix-gate` — `/dp-deliver` and `/dp-plan` refuse to plan/build one. Bug
   DoD is *reproduce-before-fix*: a regression test must fail on the unfixed code, then pass
@@ -59,7 +60,7 @@ No tracker configured? The run asks once — connect one or continue locally —
 - **Performance** — `performance` on code and running-system budgets, `efcore-sqlserver`
   on schema and queries.
 - **Audit trail** — `docs/tasks/<KEY>.md` carries the blow-by-blow; the ticket
-  gets exactly start + DONE (`core-rules` #11).
+  gets planned, start and merged comments, plus BLOCKED when it happens (`core-rules` #11).
 - **Token discipline** — read indexes first; load heavy skills only at the
   step that needs them (`.claude/skills/README.md`).
 

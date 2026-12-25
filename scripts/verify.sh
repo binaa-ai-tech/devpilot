@@ -99,9 +99,9 @@ changed_files() {  # changed_files <base>
   local ref="$1"
   git rev-parse --verify --quiet "origin/$ref" >/dev/null 2>&1 && ref="origin/$ref"
   {
-    git rev-parse --verify --quiet "$ref" >/dev/null 2>&1 && git diff --name-only "$ref"...HEAD 2>/dev/null
-    git diff --name-only HEAD 2>/dev/null
-    git ls-files --others --exclude-standard 2>/dev/null
+    git rev-parse --verify --quiet "$ref" >/dev/null 2>&1 && git -c core.quotePath=false diff --no-renames --name-only "$ref"...HEAD 2>/dev/null
+    git -c core.quotePath=false diff --no-renames --name-only HEAD 2>/dev/null
+    git -c core.quotePath=false ls-files --others --exclude-standard 2>/dev/null
   } | sort -u | grep -v '^$' || true
 }
 

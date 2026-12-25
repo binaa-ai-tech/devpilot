@@ -1,3 +1,7 @@
+---
+description: "Configure DevPilot: repair config, connect the tracker, set up pipelines and approvals, switch the model profile, refresh the index."
+argument-hint: "[fix | tracker | pipelines | models | wizard | index]"
+---
 # /dp-setup — Admin: configure DevPilot
 
 Usage: **/dp-setup [section]** — `fix` · `tracker [jira|azure|github|local|test]` · `pipelines` · `models [profile]` · `wizard` · `index` · empty = show current config.
@@ -114,7 +118,7 @@ A **profile** is a one-word preset over the `power / standard / lite` tiers; per
 
 ```bash
 bash scripts/model-profiles.sh apply auto                  # or balanced | save
-bash scripts/model-profiles.sh single claude-sonnet-5-5      # one model for the whole team
+bash scripts/model-profiles.sh single claude-sonnet-5-6      # one model for the whole team
 bash scripts/model-profiles.sh sync-agents                 # after editing models.* by hand
 bash scripts/resolve-model.sh show                         # verify the tiers
 ```
